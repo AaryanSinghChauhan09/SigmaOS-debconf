@@ -1,0 +1,26 @@
+[package]
+name = "SigmaOS-debconf"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "debconf protocol: frontend/backend wire protocol, selections store, question database"
+
+[lib]
+name = "sigmaos_debconf"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sigmaos-debconf-communicate"
+path = "src/bin/communicate.rs"
+
+[[bin]]
+name = "debconf-get-selections"
+path = "src/bin/get_selections.rs"
+
+[[bin]]
+name = "debconf-set-selections"
+path = "src/bin/set_selections.rs"
+
+[dependencies]
+
+[workspace]

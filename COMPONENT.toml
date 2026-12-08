@@ -1,0 +1,16 @@
+[component]
+name = "SigmaOS-debconf"
+tier = 3
+stability = "beta"
+language = "rust"
+description = "debconf protocol: frontend/backend wire protocol, selections store, question database"
+upstream = []
+
+[contract]
+provides = ["sigmaos-debconf-communicate", "debconf-get-selections", "debconf-set-selections"]
+depends_on = []
+
+[maturity]
+status = "Implemented"
+test_evidence = "cargo test"
+next_milestone = "template expansion + gettext"

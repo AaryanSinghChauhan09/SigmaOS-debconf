@@ -1,0 +1,5 @@
+# AGENTS — SigmaOS component
+Automated agents must: maintain `#![forbid(unsafe_code)]`; keep code/docs
+SigmaOS-native; run `cargo test`, `cargo clippy -- -D warnings`, `cargo fmt`
+before committing; keep COMPONENT.toml/README/tools-sigmaos.sh current.
+Single main branch; GPL-3.0-or-later; no hardcoded secrets; no stubs.
