@@ -94,9 +94,9 @@ impl FrontendCmd {
                 FrontendCmd::InputText(k, pri, t)
             }
             "INPUTBOOLEAN" => {
-                let mut p = rest.splitn(2, ' ');
-                let k = p.next().unwrap_or("").to_string();
+                let mut p = rest.rsplitn(2, ' ');
                 let pri = p.next().unwrap_or("0").parse().unwrap_or(0);
+                let k = p.next().unwrap_or("").to_string();
                 FrontendCmd::InputBoolean(k, pri)
             }
             "INPUTNOTE" => {
@@ -482,11 +482,11 @@ pub fn parse_templates(text: &str) -> Vec<(String, String, String)> {
             template = String::new();
             in_template = true;
         } else if in_template {
-            if line.starts_with("Description") || line.trim().is_empty() {
+            if line.trim().is_empty() {
                 if !template.is_empty() {
                     out.push((pkg.clone(), ques.clone(), template.trim().to_string()));
+                    template = String::new();
                 }
-                template = String::new();
                 in_template = false;
             } else {
                 template.push_str(line);
