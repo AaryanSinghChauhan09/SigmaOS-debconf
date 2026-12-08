@@ -179,9 +179,7 @@ impl BackendReply {
     }
 
     pub fn parse(line: &str) -> Self {
-        let mut it = line.splitn(3, ' ');
-        let head = it.next().unwrap_or("");
-        let rest = it.next().unwrap_or("");
+        let (head, rest) = line.split_once(' ').unwrap_or((line, ""));
         match head {
             "VERSION" => BackendReply::Version(rest.trim().parse().unwrap_or(0)),
             "CAPB" => BackendReply::Capabilities(
@@ -225,9 +223,9 @@ impl BackendReply {
                 BackendReply::InputText(k, pri, t)
             }
             "INPUTBOOLEAN" => {
-                let mut p = rest.splitn(2, ' ');
-                let k = p.next().unwrap_or("").to_string();
+                let mut p = rest.rsplitn(2, ' ');
                 let pri = p.next().unwrap_or("0").parse().unwrap_or(0);
+                let k = p.next().unwrap_or("").to_string();
                 BackendReply::InputBoolean(k, pri)
             }
             "INPUTNOTE" => BackendReply::InputNote(rest.to_string()),
