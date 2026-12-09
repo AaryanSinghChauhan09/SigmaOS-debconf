@@ -26,5 +26,9 @@ name = "debconf-escape"
 path = "src/bin/escape.rs"
 
 [dependencies]
+regex = "1"
+
+[dev-dependencies]
+tempfile = "3"
 
 [workspace]

@@ -6,6 +6,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod db;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, BufRead, Write};
