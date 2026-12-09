@@ -104,7 +104,7 @@ fn upsert(sels: &mut Vec<Selection>, pkg: &str, q: &str, val: &str, _seen: &str)
     }
 }
 
-fn mark_seen(sels: &mut Vec<Selection>, pkg: &str, q: &str) {
+fn mark_seen(sels: &mut [Selection], pkg: &str, q: &str) {
     if let Some(s) = sels
         .iter_mut()
         .find(|s| s.package == pkg && s.question == q)

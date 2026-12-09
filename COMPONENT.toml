@@ -7,7 +7,7 @@ description = "debconf protocol: frontend/backend wire protocol, selections stor
 upstream = []
 
 [contract]
-provides = ["sigmaos-debconf-communicate", "debconf-get-selections", "debconf-set-selections"]
+provides = ["sigmaos-debconf-communicate", "debconf-get-selections", "debconf-set-selections", "debconf-escape"]
 depends_on = []
 
 [maturity]
