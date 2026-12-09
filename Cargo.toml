@@ -29,6 +29,10 @@ path = "src/bin/copydb.rs"
 name = "debconf-escape"
 path = "src/bin/escape.rs"
 
+[[bin]]
+name = "debconf-show"
+path = "src/bin/show.rs"
+
 [dependencies]
 regex = "1"
 

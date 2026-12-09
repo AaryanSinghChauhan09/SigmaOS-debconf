@@ -53,6 +53,10 @@ pub trait Driver {
     }
 
     fn iterator(&self) -> Vec<String>;
+    /// Stack drivers expose their member drivers (perl `$driver->{stack}`).
+    fn stack_children(&self) -> Vec<Rc<dyn Driver>> {
+        Vec::new()
+    }
     /// Cache/Filesystem `exists` probe (three-state internally).
     fn exists(&self, item: &str) -> bool;
     fn addowner(&self, item: &str, owner: &str, typ: &str) -> Option<String>;
@@ -157,7 +161,13 @@ pub fn makedriver(params: &[(String, String)]) -> Result<Rc<dyn Driver>, String>
 /// `Debconf::Db->load` — after Config::load, resolve the named
 /// Config:/Templates: drivers.
 pub fn db_load() -> Result<(), String> {
-    config::load_config_file(None)?;
+    db_load_defaults(&[])
+}
+
+/// `Debconf::Db->load(@defaults)` — extra params merged into every
+/// stanza before the stanza's own fields (e.g. readonly=>'true').
+pub fn db_load_defaults(defaults: &[(&str, &str)]) -> Result<(), String> {
+    config::load_config_file_defaults(None, defaults)?;
     let cfg_name = config::config_value("config");
     let tpl_name = config::config_value("templates");
     let config = driver(&cfg_name).ok_or_else(|| {
@@ -174,6 +184,11 @@ pub fn db_load() -> Result<(), String> {
         d.templates = Some(templates);
     });
     Ok(())
+}
+
+/// `$Debconf::Db::config = $driver` (debconf-show --db).
+pub fn set_config_db(d: Rc<dyn Driver>) {
+    DB.with(|db| db.borrow_mut().config = Some(d));
 }
 
 /// `$Debconf::Db::config`.

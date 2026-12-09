@@ -249,6 +249,15 @@ fn warn_env_uninit(var: &str) {
 /// `Debconf::Config->load($cf, @defaults)` — parse the config file and
 /// makedriver every stanza.
 pub fn load_config_file(cf: Option<&str>) -> Result<(), String> {
+    load_config_file_defaults(cf, &[])
+}
+
+/// `Debconf::Config->load($cf, @defaults)` — @defaults are extra
+/// stanza params applied before each stanza's own fields.
+pub fn load_config_file_defaults(
+    cf: Option<&str>,
+    defaults: &[(&str, &str)],
+) -> Result<(), String> {
     // defaults are extra stanza params (rarely used)
     let cf_owned;
     let cf_path: &str = match cf {
@@ -354,7 +363,9 @@ pub fn load_config_file(cf: Option<&str>) -> Result<(), String> {
     // Remaining stanzas → makedriver each.
     for (n, stanza) in stanzas.iter().enumerate().skip(consumed) {
         let mut params: HashMap<String, String> = HashMap::new();
-        // @defaults — none for our callers
+        for (k, v) in defaults {
+            params.insert(k.to_string(), v.to_string());
+        }
         if env_get("DEBCONF_DB_REPLACE").is_some() {
             params.insert("readonly".to_string(), "true".to_string());
         }

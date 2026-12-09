@@ -299,10 +299,11 @@ impl Driver for StackDriver {
             == Some("password")
     }
     fn iterator(&self) -> Vec<String> {
-        // union of all stacks' iterators, first-seen wins
-        let mut seen = std::collections::BTreeSet::new();
+        // perl pops iterators off the END of @iterators — last stack
+        // member first; %seen dedups first-seen.
+        let mut seen = std::collections::HashSet::new();
         let mut out = Vec::new();
-        for d in self.stack.borrow().iter() {
+        for d in self.stack.borrow().iter().rev() {
             for item in d.iterator() {
                 if seen.insert(item.clone()) {
                     out.push(item);
@@ -310,6 +311,9 @@ impl Driver for StackDriver {
             }
         }
         out
+    }
+    fn stack_children(&self) -> Vec<Rc<dyn Driver>> {
+        self.stack.borrow().clone()
     }
     fn exists(&self, item: &str) -> bool {
         self.stack.borrow().iter().any(|d| d.exists(item))
