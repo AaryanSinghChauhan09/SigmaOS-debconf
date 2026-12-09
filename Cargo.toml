@@ -33,8 +33,13 @@ path = "src/bin/escape.rs"
 name = "debconf-show"
 path = "src/bin/show.rs"
 
+[[bin]]
+name = "debconf-apt-progress"
+path = "src/bin/apt_progress.rs"
+
 [dependencies]
 regex = "1"
+rustix = { version = "1.1.6", features = ["fs", "event", "process", "pipe"] }
 
 [dev-dependencies]
 tempfile = "3"

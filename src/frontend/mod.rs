@@ -9,6 +9,7 @@
 //! not yet ported.
 
 pub mod autoselect;
+pub mod client;
 pub mod confmodule;
 pub mod element;
 pub mod encoding;
@@ -94,6 +95,35 @@ pub fn perl_warn_not_numeric(val: &str, ctx: &str, file: &str, line: u32) {
             eprintln!("{}", msg);
         }
     });
+}
+
+/// perl `Use of uninitialized value WHAT at FILE line N.` — `what`
+/// carries the variable/context text (e.g. `"$ret in scalar chomp"`).
+pub fn perl_warn_uninit(what: &str, file: &str, line: u32) {
+    perl_warn_uninit_path(what, &format!("/usr/share/perl5/Debconf/{}", file), line);
+}
+
+/// Same, with a full filesystem path (e.g. the script itself).
+pub fn perl_warn_uninit_path(what: &str, path: &str, line: u32) {
+    eprintln!(
+        "Use of uninitialized value {} at {} line {}{}.",
+        what,
+        path,
+        line,
+        input_loc()
+    );
+}
+
+/// perl `Argument "V" isn't numeric in CTX at PATH line N.`
+pub fn perl_warn_not_numeric_at(val: &str, ctx: &str, path: &str, line: u32) {
+    eprintln!(
+        "Argument \"{}\" isn't numeric in {} at {} line {}{}.",
+        val,
+        ctx,
+        path,
+        line,
+        input_loc()
+    );
 }
 
 fn is_ws(b: u8) -> bool {
