@@ -11,8 +11,8 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 - **Implementation:** Rust crate — 4 source file(s), ~1046 LOC
 - **Language:** rust · **Maturity:** Implemented
 - **Tests:** `tests/` present · **CI workflows:** 1
-- **Last commit:** Parse and write real debconf config.dat/templates.dat formats (2026-12-09)
-- **Working tree:** clean
+- **Last commit:** docs: per-family Debian convention rules in agent status (2026-12-09)
+- **Working tree:** 1 uncommitted change(s)
 
 ## Connection status
 
