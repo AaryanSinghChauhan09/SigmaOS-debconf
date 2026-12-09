@@ -460,6 +460,105 @@ impl QuestionDb {
     }
 }
 
+/// A structured debconf template stanza: the `Template:` header plus
+/// the `Type:`, `Choices:`, `Default:` and `Description:` fields,
+/// matching the real .templates format.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QuestionTemplate {
+    pub package: String,
+    pub question: String,
+    pub qtype: String,
+    pub choices: Vec<String>,
+    pub default: String,
+    /// Description body (first line + continuation lines).
+    pub description: String,
+}
+
+impl QuestionTemplate {
+    /// Parse field lines of one template stanza (everything after the
+    /// `Template:` line, up to the blank-line separator).
+    fn from_fields(pkg: &str, ques: &str, body: &str) -> Self {
+        let mut qtype = String::new();
+        let mut choices = Vec::new();
+        let mut default = String::new();
+        let mut description = String::new();
+        let mut in_description = false;
+        for line in body.lines() {
+            if let Some(rest) = line.strip_prefix("Type:") {
+                qtype = rest.trim().to_string();
+                in_description = false;
+            } else if let Some(rest) = line.strip_prefix("Choices:") {
+                choices = rest
+                    .split(',')
+                    .map(|c| c.trim().to_string())
+                    .filter(|c| !c.is_empty())
+                    .collect();
+                in_description = false;
+            } else if let Some(rest) = line.strip_prefix("Default:") {
+                default = rest.trim().to_string();
+                in_description = false;
+            } else if let Some(rest) = line.strip_prefix("Description:") {
+                description = rest.trim().to_string();
+                in_description = true;
+            } else if !line.starts_with(' ') && !line.starts_with('\t') && line.contains(':') {
+                // any other "Field:" line ends the description body
+                in_description = false;
+            } else if in_description {
+                let t = line.trim();
+                if !t.is_empty() {
+                    if !description.is_empty() {
+                        description.push('\n');
+                    }
+                    description.push_str(t);
+                }
+            }
+        }
+        Self {
+            package: pkg.to_string(),
+            question: ques.to_string(),
+            qtype,
+            choices,
+            default,
+            description,
+        }
+    }
+}
+
+/// Parse .templates text into structured [`QuestionTemplate`]s.
+/// Each stanza begins with `Template: <pkg> <question>/<name>`.
+pub fn parse_question_templates(text: &str) -> Vec<QuestionTemplate> {
+    let mut out = Vec::new();
+    let mut pkg = String::new();
+    let mut ques = String::new();
+    let mut body = String::new();
+    let mut have_template = false;
+    let flush = |out: &mut Vec<QuestionTemplate>, pkg: &str, ques: &str, body: &str, have: bool| {
+        if have && !body.trim().is_empty() {
+            out.push(QuestionTemplate::from_fields(pkg, ques, body));
+        }
+    };
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("Template:") {
+            flush(&mut out, &pkg, &ques, &body, have_template);
+            let parts: Vec<&str> = rest.split_whitespace().collect();
+            pkg = parts.first().copied().unwrap_or("").to_string();
+            ques = parts.get(1).copied().unwrap_or("").to_string();
+            body.clear();
+            have_template = true;
+        } else if have_template {
+            if line.trim().is_empty() {
+                flush(&mut out, &pkg, &ques, &body, have_template);
+                have_template = false;
+            } else {
+                body.push_str(line);
+                body.push('\n');
+            }
+        }
+    }
+    flush(&mut out, &pkg, &ques, &body, have_template);
+    out
+}
+
 /// Parse a debconf .templates file into (package, question, template)
 /// triples. Sections start with "Template: <pkg> <question>/<name>".
 pub fn parse_templates(text: &str) -> Vec<(String, String, String)> {
@@ -534,6 +633,21 @@ mod tests {
         set_selection(&mut sels, "p", "q/r", "w", "");
         assert_eq!(get_selection(&sels, "p", "q/r"), Some("w"));
         assert_eq!(sels.len(), 1);
+    }
+
+    #[test]
+    fn structured_templates_parse() {
+        let t = "Template: foo bar/baz\nType: select\nChoices: a, b, c\nDefault: b\nDescription: pick one\n extended line\nOther-Field: x\n ignored\n\nTemplate: foo qux/quux\nType: boolean\nDescription: yes?\n";
+        let v = parse_question_templates(t);
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[0].package, "foo");
+        assert_eq!(v[0].question, "bar/baz");
+        assert_eq!(v[0].qtype, "select");
+        assert_eq!(v[0].choices, vec!["a", "b", "c"]);
+        assert_eq!(v[0].default, "b");
+        assert_eq!(v[0].description, "pick one\nextended line");
+        assert_eq!(v[1].qtype, "boolean");
+        assert!(v[1].description.contains("yes?"));
     }
 
     #[test]
