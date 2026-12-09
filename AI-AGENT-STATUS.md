@@ -8,11 +8,11 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-debconf
 - **Description:** debconf protocol: frontend/backend wire protocol, selections store, question database
-- **Implementation:** Rust crate — 4 source file(s), ~1046 LOC
+- **Implementation:** Rust crate — 8 source file(s), ~2077 LOC
 - **Language:** rust · **Maturity:** Implemented
 - **Tests:** `tests/` present · **CI workflows:** 1
-- **Last commit:** docs: refresh AI-AGENT-STATUS.md (generated status, connections, agent rules) (2026-12-09)
-- **Working tree:** clean
+- **Last commit:** debconf: add debconf-escape binary (perl-compatible) (2026-12-09)
+- **Working tree:** 2 uncommitted change(s)
 
 ## Connection status
 
@@ -20,7 +20,7 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 - **Unpushed commits:** 0
 - **Registry:** declared in COMPONENTS.toml
 - **Interconnect:** `tools-sigmaos.sh` present
-- **Provides:** sigmaos-debconf-communicate, debconf-get-selections, debconf-set-selections
+- **Provides:** sigmaos-debconf-communicate, debconf-get-selections, debconf-set-selections, debconf-escape
 - **Depends on:** —
 
 ## AI agent rules for future development
