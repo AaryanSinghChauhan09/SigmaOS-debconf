@@ -35,7 +35,7 @@ fn main() -> ExitCode {
             let mut it = k.splitn(2, ' ');
             let pkg = it.next().unwrap_or("");
             let q = it.next().unwrap_or("");
-            set_selection(&mut sels, pkg, q, v, "");
+            set_selection(&mut sels, pkg, q, v);
             BackendReply::Set(v.clone())
         }
         FrontendCmd::Get(k, _v) => {

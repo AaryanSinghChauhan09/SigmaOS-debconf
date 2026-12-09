@@ -1,13 +1,23 @@
-//! debconf-set-selections — update the selections database.
+//! debconf-set-selections — preseed the selections database.
 //!
-//! Reads lines of "package question type value" from stdin and merges
-//! them into the first writable selections path.
+//! Input format (per debconf-set-selections(1)): one question per line,
+//! `package question type value...`. `#` comments and blank lines are
+//! ignored. A third field of `seen` only controls the seen flag.
+//! Preseeding a value marks the question as seen by default.
 
-use sigmaos_debconf::{format_selections, load_selections, selections_paths, set_selection};
-use std::io::{self, BufRead};
+use sigmaos_debconf::{
+    format_selections, load_selections, selections_path, set_selection, Selection,
+};
+use std::io::{self, Read};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    let mut input = String::new();
+    if let Err(e) = io::stdin().read_to_string(&mut input) {
+        eprintln!("debconf-set-selections: {e}");
+        return ExitCode::FAILURE;
+    }
+
     let mut sels = match load_selections() {
         Ok(s) => s,
         Err(e) => {
@@ -15,63 +25,96 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let stdin = io::stdin();
+
     let mut count = 0usize;
-    for line in stdin.lock().lines() {
-        let line = match line {
-            Ok(l) => l,
-            Err(e) => {
-                eprintln!("debconf-set-selections: {e}");
-                return ExitCode::FAILURE;
-            }
-        };
-        let t = line.trim();
-        if t.is_empty() || t.starts_with('#') {
+    for raw in input.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        // format: package question type value  (value may contain spaces)
-        let mut parts = t.splitn(4, ' ');
+        // package question type value...  (value may contain spaces)
+        let mut parts = line.splitn(4, char::is_whitespace);
         let (pkg, q, qtype, val) = (
             parts.next().unwrap_or(""),
             parts.next().unwrap_or(""),
             parts.next().unwrap_or(""),
             parts.next().unwrap_or("").trim(),
         );
-        if pkg.is_empty() || q.is_empty() || val.is_empty() {
-            eprintln!("debconf-set-selections: bad line: {t}");
+        if pkg.is_empty() || q.is_empty() || qtype.is_empty() {
+            eprintln!("debconf-set-selections: bad line: {line}");
             return ExitCode::from(2);
         }
-        set_selection(&mut sels, pkg, q, val, qtype);
+        if qtype == "seen" {
+            // Only control the seen flag; the value is val if present.
+            upsert(&mut sels, pkg, q, val, "seen");
+        } else {
+            if val.is_empty() {
+                eprintln!("debconf-set-selections: missing value: {line}");
+                return ExitCode::from(2);
+            }
+            set_selection(&mut sels, pkg, q, val);
+            mark_seen(&mut sels, pkg, q);
+        }
         count += 1;
     }
-    // write back to the first writable selections path (existing files
-    // first, then the per-user fallback)
-    let mut candidates = selections_paths();
-    candidates.retain(|p| p.exists());
-    if let Ok(h) = std::env::var("HOME") {
-        candidates.push(std::path::PathBuf::from(h).join(".debconf/config.dat"));
+    if count == 0 {
+        eprintln!("debconf-set-selections: no selections on stdin");
+        return ExitCode::from(2);
     }
-    let target = candidates
-        .into_iter()
-        .find(|p| std::fs::OpenOptions::new().append(true).open(p).is_ok() || !p.exists());
-    let Some(path) = target else {
-        eprintln!("debconf-set-selections: no writable selections path");
-        return ExitCode::FAILURE;
-    };
+
+    let path = selections_path();
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    match std::fs::write(&path, format_selections(&sels)) {
-        Ok(()) => {
-            eprintln!(
-                "debconf-set-selections: {count} selection(s) -> {}",
-                path.display()
-            );
-            ExitCode::SUCCESS
+        if let Err(e) = std::fs::create_dir_all(parent) {
+            eprintln!("debconf-set-selections: {e}");
+            return ExitCode::FAILURE;
         }
+    }
+    // Atomic write: temp file in the same dir, then rename.
+    let tmp = path.with_extension("dat.new");
+    match std::fs::write(&tmp, format_selections(&sels)).and_then(|_| std::fs::rename(&tmp, &path))
+    {
+        Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("debconf-set-selections: {e}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+/// Upsert preserving an existing value when the `seen` pseudo-type
+/// supplies none.
+fn upsert(sels: &mut Vec<Selection>, pkg: &str, q: &str, val: &str, _seen: &str) {
+    if val.is_empty() {
+        if !sels.iter().any(|s| s.package == pkg && s.question == q) {
+            sels.push(Selection {
+                package: pkg.to_string(),
+                question: q.to_string(),
+                template: format!("{pkg}/{q}"),
+                value: String::new(),
+                has_value: false,
+                owners: pkg.to_string(),
+                flags: String::new(),
+                variables: Vec::new(),
+            });
+        }
+        mark_seen(sels, pkg, q);
+    } else {
+        set_selection(sels, pkg, q, val);
+        mark_seen(sels, pkg, q);
+    }
+}
+
+fn mark_seen(sels: &mut Vec<Selection>, pkg: &str, q: &str) {
+    if let Some(s) = sels
+        .iter_mut()
+        .find(|s| s.package == pkg && s.question == q)
+    {
+        if !s.flags.split(',').any(|f| f.trim() == "seen") {
+            s.flags = if s.flags.is_empty() {
+                "seen".to_string()
+            } else {
+                format!("{}, seen", s.flags)
+            };
         }
     }
 }

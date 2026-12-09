@@ -276,75 +276,148 @@ where
 
 // ---------------- selections store ----------------
 
-/// Path helpers for the selections database (debconf config.dat).
-pub fn selections_paths() -> Vec<PathBuf> {
-    let mut v = vec![
-        PathBuf::from("/var/lib/debconf/config.dat"),
-        PathBuf::from("/etc/debconf.conf"),
-    ];
-    if let Ok(home) = std::env::var("HOME") {
-        v.push(PathBuf::from(home).join(".debconf/config.dat"));
-    }
-    v
+/// Path of the selections database (config.dat).
+///
+/// Real debconf resolves this through `/etc/debconf.conf`: the `Config:`
+/// directive names a database (usually the `configdb` Stack), whose
+/// stanzas declare `Name:`/`Driver:`/`Filename:`. We look up the
+/// world-readable `config` database's `Filename:`, defaulting to
+/// `/var/cache/debconf/config.dat`.
+pub fn debconf_db_dir() -> PathBuf {
+    debconf_config_dat()
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("/var/cache/debconf"))
 }
 
-/// Parse the config.dat selections format:
+/// Resolve the selections database path from `/etc/debconf.conf`.
+pub fn debconf_config_dat() -> PathBuf {
+    const DEFAULT: &str = "/var/cache/debconf/config.dat";
+    let Ok(text) = fs::read_to_string("/etc/debconf.conf") else {
+        return PathBuf::from(DEFAULT);
+    };
+    // Stanzas are blank-line separated "Key: value" blocks; each begins
+    // with `Name:` and may carry `Filename:`. Comments are ignored.
+    let mut name = String::new();
+    let mut filename = String::new();
+    for line in text.lines().chain(std::iter::once("")) {
+        let line = line.trim();
+        if line.is_empty() {
+            if name == "config" && !filename.is_empty() {
+                return PathBuf::from(&filename);
+            }
+            name.clear();
+            filename.clear();
+            continue;
+        }
+        if line.starts_with('#') {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            match k.trim() {
+                "Name" => name = v.trim().to_string(),
+                "Filename" => filename = v.trim().to_string(),
+                _ => {}
+            }
+        }
+    }
+    PathBuf::from(DEFAULT)
+}
+
+/// Path of the selections database (config.dat).
+pub fn selections_path() -> PathBuf {
+    debconf_config_dat()
+}
+
+/// One stanza of the config.dat selections database:
 /// ```text
-/// Package: foo
-/// Question: bar/baz
-/// Type: select
-/// Value: qux
-/// Owners: foo
+/// Name: pkg/question
+/// Template: pkg/question
+/// Value: the value          (omitted entirely when unset)
+/// Owners: pkg[, pkg...]
+/// Flags: seen[, ...]        (optional)
+/// Variables:
+///  key = value              (indented continuation lines)
 /// ```
-/// Blocks separated by blank lines; '*' prefix marks the current value.
+/// Stanzas are separated by blank lines and sorted by `Name:`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Selection {
     pub package: String,
     pub question: String,
-    pub qtype: String,
+    /// `Template:` field — the template the value was recorded against.
+    pub template: String,
+    /// `Value:` field. `has_value` distinguishes "unset" (no Value:
+    /// line) from an explicitly empty value.
     pub value: String,
+    pub has_value: bool,
     pub owners: String,
+    pub flags: String,
+    /// `Variables:` entries (`key = value`), in file order.
+    pub variables: Vec<(String, String)>,
 }
 
+/// Split a `pkg/question` key at the first '/'.
+fn split_name(name: &str) -> (String, String) {
+    match name.split_once('/') {
+        Some((p, q)) => (p.to_string(), q.to_string()),
+        None => (name.to_string(), String::new()),
+    }
+}
+
+/// Parse the config.dat selections format (see [`Selection`]).
 pub fn parse_selections(text: &str) -> Vec<Selection> {
     let mut out = Vec::new();
     let mut cur: Option<Selection> = None;
+    let mut in_variables = false;
+    let flush = |cur: &mut Option<Selection>, out: &mut Vec<Selection>| {
+        if let Some(s) = cur.take() {
+            out.push(s);
+        }
+    };
     for line in text.lines() {
         if line.trim().is_empty() {
-            if let Some(s) = cur.take() {
-                out.push(s);
+            flush(&mut cur, &mut out);
+            in_variables = false;
+            continue;
+        }
+        // Variables: continuation lines are indented "key = value".
+        if in_variables && (line.starts_with(' ') || line.starts_with('\t')) {
+            if let Some(s) = &mut cur {
+                if let Some((k, v)) = line.trim().split_once('=') {
+                    s.variables
+                        .push((k.trim().to_string(), v.trim().to_string()));
+                }
             }
             continue;
         }
+        in_variables = false;
         if let Some((k, v)) = line.split_once(':') {
             let k = k.trim();
             let v = v.trim();
             match k {
-                "Package" => {
-                    if let Some(s) = cur.take() {
-                        out.push(s);
-                    }
+                "Name" => {
+                    flush(&mut cur, &mut out);
+                    let (package, question) = split_name(v);
                     cur = Some(Selection {
-                        package: v.to_string(),
-                        question: String::new(),
-                        qtype: String::new(),
+                        package,
+                        question,
+                        template: String::new(),
                         value: String::new(),
+                        has_value: false,
                         owners: String::new(),
+                        flags: String::new(),
+                        variables: Vec::new(),
                     });
                 }
-                "Question" => {
+                "Template" => {
                     if let Some(s) = &mut cur {
-                        s.question = v.to_string();
-                    }
-                }
-                "Type" => {
-                    if let Some(s) = &mut cur {
-                        s.qtype = v.to_string();
+                        s.template = v.to_string();
                     }
                 }
                 "Value" => {
                     if let Some(s) = &mut cur {
-                        s.value = v.trim_start_matches('*').trim().to_string();
+                        s.value = v.to_string();
+                        s.has_value = true;
                     }
                 }
                 "Owners" => {
@@ -352,80 +425,91 @@ pub fn parse_selections(text: &str) -> Vec<Selection> {
                         s.owners = v.to_string();
                     }
                 }
+                "Flags" => {
+                    if let Some(s) = &mut cur {
+                        s.flags = v.to_string();
+                    }
+                }
+                "Variables" if cur.is_some() => in_variables = true,
                 _ => {}
             }
         }
     }
-    if let Some(s) = cur.take() {
-        out.push(s);
-    }
+    flush(&mut cur, &mut out);
     out
 }
 
-/// Serialize selections back to config.dat format.
+/// Serialize selections back to config.dat format. Stanzas are sorted
+/// by `Name:` like the real database.
 pub fn format_selections(sels: &[Selection]) -> String {
+    let mut sorted: Vec<&Selection> = sels.iter().collect();
+    sorted.sort_by(|a, b| {
+        format!("{}/{}", a.package, a.question).cmp(&format!("{}/{}", b.package, b.question))
+    });
     let mut out = String::new();
-    for s in sels {
-        out.push_str(&format!("Package: {}\n", s.package));
-        out.push_str(&format!("Question: {}\n", s.question));
-        out.push_str(&format!("Type: {}\n", s.qtype));
-        out.push_str(&format!("Value: * {}\n", s.value));
-        out.push_str(&format!("Owners: {}\n\n", s.owners));
-    }
-    out
-}
-
-/// Load and merge selections from all readable paths; later paths
-/// (per-user config.dat) override earlier (system) entries.
-pub fn load_selections() -> Result<Vec<Selection>, io::Error> {
-    let mut merged: Vec<Selection> = Vec::new();
-    for p in selections_paths() {
-        if let Ok(text) = fs::read_to_string(&p) {
-            for s in parse_selections(&text) {
-                set_selection(&mut merged, &s.package, &s.question, &s.value, &s.qtype);
-                // preserve owners of the newest entry
-                if let Some(m) = merged
-                    .iter_mut()
-                    .find(|m| m.package == s.package && m.question == s.question)
-                {
-                    m.owners = s.owners.clone();
-                }
+    for s in sorted {
+        out.push_str(&format!("Name: {}/{}\n", s.package, s.question));
+        if !s.template.is_empty() {
+            out.push_str(&format!("Template: {}\n", s.template));
+        }
+        if s.has_value {
+            out.push_str(&format!("Value: {}\n", s.value));
+        }
+        if !s.owners.is_empty() {
+            out.push_str(&format!("Owners: {}\n", s.owners));
+        }
+        if !s.flags.is_empty() {
+            out.push_str(&format!("Flags: {}\n", s.flags));
+        }
+        if !s.variables.is_empty() {
+            out.push_str("Variables:\n");
+            for (k, v) in &s.variables {
+                out.push_str(&format!(" {} = {}\n", k, v));
             }
         }
+        out.push('\n');
     }
-    Ok(merged)
+    out
 }
 
-/// Keyed lookup: "package question" -> value.
+/// Load the selections database from [`selections_path`].
+pub fn load_selections() -> Result<Vec<Selection>, io::Error> {
+    let path = selections_path();
+    if path.exists() {
+        let text = fs::read_to_string(&path)?;
+        Ok(parse_selections(&text))
+    } else {
+        Ok(Vec::new())
+    }
+}
+
+/// Keyed lookup: "package question" -> value. Returns `None` when the
+/// question has no recorded value.
 pub fn get_selection<'a>(sels: &'a [Selection], package: &str, question: &str) -> Option<&'a str> {
     sels.iter()
-        .find(|s| s.package == package && s.question == question)
+        .find(|s| s.package == package && s.question == question && s.has_value)
         .map(|s| s.value.as_str())
 }
 
-/// Upsert a selection value.
-pub fn set_selection(
-    sels: &mut Vec<Selection>,
-    package: &str,
-    question: &str,
-    value: &str,
-    qtype: &str,
-) {
+/// Upsert a selection value. `owners` defaults to the package name when
+/// creating a new entry, matching debconf's single-owner convention.
+pub fn set_selection(sels: &mut Vec<Selection>, package: &str, question: &str, value: &str) {
     if let Some(s) = sels
         .iter_mut()
         .find(|s| s.package == package && s.question == question)
     {
         s.value = value.to_string();
-        if !qtype.is_empty() {
-            s.qtype = qtype.to_string();
-        }
+        s.has_value = true;
     } else {
         sels.push(Selection {
             package: package.to_string(),
             question: question.to_string(),
-            qtype: qtype.to_string(),
+            template: format!("{package}/{question}"),
             value: value.to_string(),
+            has_value: true,
             owners: package.to_string(),
+            flags: String::new(),
+            variables: Vec::new(),
         });
     }
 }
@@ -460,33 +544,54 @@ impl QuestionDb {
     }
 }
 
-/// A structured debconf template stanza: the `Template:` header plus
-/// the `Type:`, `Choices:`, `Default:` and `Description:` fields,
-/// matching the real .templates format.
+/// A structured debconf template stanza, matching both the .templates
+/// source format (`Template: pkg/question` header) and the compiled
+/// templates.dat database (`Name: pkg/question` header).
 #[derive(Debug, Clone, PartialEq)]
 pub struct QuestionTemplate {
     pub package: String,
     pub question: String,
     pub qtype: String,
     pub choices: Vec<String>,
+    /// `Choices-C:` — the C locale variant of the choices list.
+    pub choices_c: Vec<String>,
     pub default: String,
-    /// Description body (first line + continuation lines).
+    /// `Description:` body (first line + continuation lines).
     pub description: String,
+    /// `Extended_description:` — present only in templates.dat.
+    pub extended_description: String,
+    /// `Owners:` — template.dat only; the owning `pkg/question` keys.
+    pub owners: String,
 }
 
 impl QuestionTemplate {
-    /// Parse field lines of one template stanza (everything after the
-    /// `Template:` line, up to the blank-line separator).
+    /// Parse field lines of one template stanza body (everything after
+    /// the stanza header, up to the blank-line separator). Localized
+    /// variants (`Description-xx.UTF-8:` etc.) are skipped; `Choices-C:`
+    /// and `Extended_description:`/`Owners:` (templates.dat) are kept.
     fn from_fields(pkg: &str, ques: &str, body: &str) -> Self {
         let mut qtype = String::new();
         let mut choices = Vec::new();
+        let mut choices_c = Vec::new();
         let mut default = String::new();
         let mut description = String::new();
+        let mut extended_description = String::new();
+        let mut owners = String::new();
         let mut in_description = false;
+        let mut in_extended = false;
         for line in body.lines() {
             if let Some(rest) = line.strip_prefix("Type:") {
                 qtype = rest.trim().to_string();
                 in_description = false;
+                in_extended = false;
+            } else if let Some(rest) = line.strip_prefix("Choices-C:") {
+                choices_c = rest
+                    .split(',')
+                    .map(|c| c.trim().to_string())
+                    .filter(|c| !c.is_empty())
+                    .collect();
+                in_description = false;
+                in_extended = false;
             } else if let Some(rest) = line.strip_prefix("Choices:") {
                 choices = rest
                     .split(',')
@@ -494,15 +599,35 @@ impl QuestionTemplate {
                     .filter(|c| !c.is_empty())
                     .collect();
                 in_description = false;
+                in_extended = false;
             } else if let Some(rest) = line.strip_prefix("Default:") {
                 default = rest.trim().to_string();
                 in_description = false;
+                in_extended = false;
+            } else if let Some(rest) = line.strip_prefix("Extended_description:") {
+                extended_description = rest.trim().to_string();
+                in_description = false;
+                in_extended = true;
             } else if let Some(rest) = line.strip_prefix("Description:") {
                 description = rest.trim().to_string();
                 in_description = true;
+                in_extended = false;
             } else if !line.starts_with(' ') && !line.starts_with('\t') && line.contains(':') {
-                // any other "Field:" line ends the description body
+                // any other "Field:" line (incl. localized variants)
+                // ends the current multiline field
                 in_description = false;
+                in_extended = false;
+                if let Some(rest) = line.strip_prefix("Owners:") {
+                    owners = rest.trim().to_string();
+                }
+            } else if in_extended {
+                let t = line.trim();
+                if !t.is_empty() {
+                    if !extended_description.is_empty() {
+                        extended_description.push('\n');
+                    }
+                    extended_description.push_str(t);
+                }
             } else if in_description {
                 let t = line.trim();
                 if !t.is_empty() {
@@ -518,14 +643,18 @@ impl QuestionTemplate {
             question: ques.to_string(),
             qtype,
             choices,
+            choices_c,
             default,
             description,
+            extended_description,
+            owners,
         }
     }
 }
 
-/// Parse .templates text into structured [`QuestionTemplate`]s.
-/// Each stanza begins with `Template: <pkg> <question>/<name>`.
+/// Parse template text into structured [`QuestionTemplate`]s.
+/// Accepts both stanza header forms: `Template: pkg/question`
+/// (.templates source files) and `Name: pkg/question` (templates.dat).
 pub fn parse_question_templates(text: &str) -> Vec<QuestionTemplate> {
     let mut out = Vec::new();
     let mut pkg = String::new();
@@ -538,11 +667,15 @@ pub fn parse_question_templates(text: &str) -> Vec<QuestionTemplate> {
         }
     };
     for line in text.lines() {
-        if let Some(rest) = line.strip_prefix("Template:") {
+        let header = line
+            .strip_prefix("Template:")
+            .or_else(|| line.strip_prefix("Name:"));
+        if let Some(rest) = header {
             flush(&mut out, &pkg, &ques, &body, have_template);
-            let parts: Vec<&str> = rest.split_whitespace().collect();
-            pkg = parts.first().copied().unwrap_or("").to_string();
-            ques = parts.get(1).copied().unwrap_or("").to_string();
+            // real format: "pkg/question" in a single token
+            let (p, q) = split_name(rest.trim());
+            pkg = p;
+            ques = q;
             body.clear();
             have_template = true;
         } else if have_template {
@@ -559,8 +692,8 @@ pub fn parse_question_templates(text: &str) -> Vec<QuestionTemplate> {
     out
 }
 
-/// Parse a debconf .templates file into (package, question, template)
-/// triples. Sections start with "Template: <pkg> <question>/<name>".
+/// Parse .templates text into (package, question, template)
+/// triples. Stanzas begin with `Template: pkg/question`.
 pub fn parse_templates(text: &str) -> Vec<(String, String, String)> {
     let mut out = Vec::new();
     let mut pkg = String::new();
@@ -573,9 +706,9 @@ pub fn parse_templates(text: &str) -> Vec<(String, String, String)> {
             if !template.is_empty() {
                 out.push((pkg.clone(), ques.clone(), template.trim().to_string()));
             }
-            let parts: Vec<&str> = rest.split_whitespace().collect();
-            pkg = parts.first().copied().unwrap_or("").to_string();
-            ques = parts.get(1).copied().unwrap_or("").to_string();
+            let (p, q) = split_name(rest.trim());
+            pkg = p;
+            ques = q;
             template = String::new();
             in_template = true;
         } else if in_template {
@@ -615,44 +748,82 @@ mod tests {
     }
 
     #[test]
-    fn selections_parse_format() {
-        let text = "Package: foo\nQuestion: bar/baz\nType: select\nValue: * qux\nOwners: foo\n\nPackage: a\nQuestion: b/c\nType: boolean\nValue: * true\nOwners: a\n";
+    fn selections_parse_real_config_dat() {
+        // Verbatim stanza shapes from /var/cache/debconf/config.dat.
+        let text = "Name: foo/bar\nTemplate: foo/bar\nValue: qux\nOwners: foo\nFlags: seen\n\nName: a/b/c\nTemplate: a/b/c\nOwners: a\nVariables:\n enable_crts = x, y\n\n";
         let sels = parse_selections(text);
         assert_eq!(sels.len(), 2);
+        assert_eq!(sels[0].package, "foo");
+        assert_eq!(sels[0].question, "bar");
+        assert_eq!(sels[0].template, "foo/bar");
         assert_eq!(sels[0].value, "qux");
+        assert!(sels[0].has_value);
+        assert_eq!(sels[0].flags, "seen");
+        // unset value: no Value: line
+        assert!(!sels[1].has_value);
+        assert_eq!(
+            sels[1].variables,
+            vec![("enable_crts".to_string(), "x, y".to_string())]
+        );
         let back = format_selections(&sels);
         let sels2 = parse_selections(&back);
-        assert_eq!(sels, sels2);
+        // format_selections sorts by Name: like the real database
+        assert_eq!(sels2[0].package, "a");
+        assert_eq!(sels2[1].package, "foo");
+        assert_eq!(sels2[1], sels[0]);
+        assert_eq!(sels2[0], sels[1]);
+    }
+
+    #[test]
+    fn format_selections_sorted_and_real_fields() {
+        let mut sels = Vec::new();
+        set_selection(&mut sels, "z", "q", "v");
+        set_selection(&mut sels, "a", "q", "w");
+        let out = format_selections(&sels);
+        // sorted by Name:, real field names, no '*'
+        assert!(out.find("Name: a/q").unwrap() < out.find("Name: z/q").unwrap());
+        assert!(out.contains("Template: a/q\n"));
+        assert!(out.contains("Value: w\n"));
+        assert!(!out.contains('*'));
     }
 
     #[test]
     fn set_get_selection() {
         let mut sels = Vec::new();
-        set_selection(&mut sels, "p", "q/r", "v", "text");
+        set_selection(&mut sels, "p", "q/r", "v");
         assert_eq!(get_selection(&sels, "p", "q/r"), Some("v"));
-        set_selection(&mut sels, "p", "q/r", "w", "");
+        set_selection(&mut sels, "p", "q/r", "w");
         assert_eq!(get_selection(&sels, "p", "q/r"), Some("w"));
         assert_eq!(sels.len(), 1);
+        // entry recorded against template name
+        assert_eq!(sels[0].template, "p/q/r");
+        assert_eq!(sels[0].owners, "p");
     }
 
     #[test]
-    fn structured_templates_parse() {
-        let t = "Template: foo bar/baz\nType: select\nChoices: a, b, c\nDefault: b\nDescription: pick one\n extended line\nOther-Field: x\n ignored\n\nTemplate: foo qux/quux\nType: boolean\nDescription: yes?\n";
+    fn structured_templates_parse_real_templates_dat() {
+        // Real templates.dat stanza shape (Name: header, Choices-C,
+        // Extended_description, Owners, localized Description-* skipped).
+        let t = "Name: foo/bar/baz\nType: select\nChoices: a, b, c\nChoices-C: a, b, c\nDefault: b\nDescription: pick one\nDescription-de.utf-8: übersetzt\nExtended_description: line one\\nline two\nOwners: foo/bar/baz\n\nName: foo/qux/quux\nType: boolean\nDescription: yes?\n";
         let v = parse_question_templates(t);
         assert_eq!(v.len(), 2);
         assert_eq!(v[0].package, "foo");
         assert_eq!(v[0].question, "bar/baz");
         assert_eq!(v[0].qtype, "select");
         assert_eq!(v[0].choices, vec!["a", "b", "c"]);
+        assert_eq!(v[0].choices_c, vec!["a", "b", "c"]);
         assert_eq!(v[0].default, "b");
-        assert_eq!(v[0].description, "pick one\nextended line");
+        assert_eq!(v[0].description, "pick one");
+        assert_eq!(v[0].extended_description, "line one\\nline two");
+        assert_eq!(v[0].owners, "foo/bar/baz");
         assert_eq!(v[1].qtype, "boolean");
         assert!(v[1].description.contains("yes?"));
     }
 
     #[test]
-    fn templates_parse() {
-        let t = "Template: foo bar/baz\nType: select\nChoices: a, b\nDescription: pick one\n extended\n\nTemplate: foo qux/quux\nType: boolean\nDescription: yes?\n";
+    fn templates_parse_dot_templates_source() {
+        // Real .templates stanza header: "Template: pkg/question".
+        let t = "Template: foo/bar/baz\nType: select\nChoices: a, b\nDescription: pick one\n continued\n\nTemplate: foo/qux/quux\nType: boolean\nDescription: yes?\n";
         let v = parse_templates(t);
         assert_eq!(v.len(), 2);
         assert_eq!(v[0].0, "foo");
