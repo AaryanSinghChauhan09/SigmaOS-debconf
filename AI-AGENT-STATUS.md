@@ -8,10 +8,10 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-debconf
 - **Description:** debconf protocol: frontend/backend wire protocol, selections store, question database
-- **Implementation:** Rust crate — 4 source file(s), ~718 LOC
+- **Implementation:** Rust crate — 4 source file(s), ~832 LOC
 - **Language:** rust · **Maturity:** Implemented
 - **Tests:** `tests/` present · **CI workflows:** 1
-- **Last commit:** docs: add AI-AGENT-STATUS.md (generated component status + agent rules) (18 minutes ago)
+- **Last commit:** debconf: structured .templates parsing (Type/Choices/Default/Description) (2 hours ago)
 - **Working tree:** clean
 
 ## Connection status
