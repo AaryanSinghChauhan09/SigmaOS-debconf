@@ -46,6 +46,7 @@ impl DirBase {
             self.base.error(&["No format specified".to_string()]);
         }
         // eval "use Debconf::Format::$format" — only 822 exists
+        crate::frontend::eval_tick();
         if self.format_name != "822" {
             self.base.error(&[format!(
                 "Error setting up format object {}: Can't locate Debconf/Format/{}.pm in @INC",

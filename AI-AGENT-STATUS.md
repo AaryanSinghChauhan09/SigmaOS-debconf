@@ -8,11 +8,11 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-debconf
 - **Description:** debconf protocol: frontend/backend wire protocol, selections store, question database
-- **Implementation:** Rust crate — 8 source file(s), ~2077 LOC
+- **Implementation:** Rust crate — 25 source file(s), ~12964 LOC
 - **Language:** rust · **Maturity:** Implemented
 - **Tests:** `tests/` present · **CI workflows:** 1
-- **Last commit:** debconf: add debconf-escape binary (perl-compatible) (2026-12-09)
-- **Working tree:** 2 uncommitted change(s)
+- **Last commit:** Port debconf-set-selections onto the Debconf::Db layer (2026-12-09)
+- **Working tree:** 11 uncommitted change(s)
 
 ## Connection status
 

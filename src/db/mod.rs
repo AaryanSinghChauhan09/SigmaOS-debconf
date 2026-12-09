@@ -138,6 +138,13 @@ pub fn driver(name: &str) -> Option<Rc<dyn Driver>> {
     driver_by_name(name)
 }
 
+thread_local! {
+    /// perl `UNIVERSAL::can` guard — the `eval "use Debconf::DbDriver::X"`
+    /// runs only the first time each driver type is made.
+    static DRIVER_EVALED: std::cell::RefCell<std::collections::HashSet<String>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
+}
+
 /// `Debconf::Db->makedriver(%config)` — perl dies on missing driver type
 /// or a driver `new` failure; returns the driver object.
 pub fn makedriver(params: &[(String, String)]) -> Result<Rc<dyn Driver>, String> {
@@ -152,6 +159,9 @@ pub fn makedriver(params: &[(String, String)]) -> Result<Rc<dyn Driver>, String>
             )
         }
     };
+    if DRIVER_EVALED.with(|d| d.borrow_mut().insert(driver_type.clone())) {
+        crate::frontend::eval_tick();
+    }
     let drv = driver::make_driver(&driver_type, params)?;
     let name = drv.name().to_string();
     register_driver(&name, drv.clone());

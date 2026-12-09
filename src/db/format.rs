@@ -288,17 +288,24 @@ pub fn write_record<W: Write>(
     Ok(())
 }
 
-fn warn_write(var: &str, op: &str, file_line: u32, fh: &str, n: u64) {
+fn warn_write(var: &str, op: &str, file_line: u32, _fh: &str, _n: u64) {
+    // perl reports the last *input* handle (<STDIN> line $.), not the
+    // output filehandle.
     eprintln!(
-        "Use of uninitialized value {} in {} at /usr/share/perl5/Debconf/Format/822.pm line {}, <{}> line {}.",
-        var, op, file_line, fh, n
+        "Use of uninitialized value {} in {} at /usr/share/perl5/Debconf/Format/822.pm line {}{}.",
+        var,
+        op,
+        file_line,
+        crate::frontend::input_loc_pub()
     );
 }
 
-fn warn_write_concat(var: &str, file_line: u32, fh: &str, n: u64) {
+fn warn_write_concat(var: &str, file_line: u32, _fh: &str, _n: u64) {
     eprintln!(
-        "Use of uninitialized value {} in concatenation (.) or string at /usr/share/perl5/Debconf/Format/822.pm line {}, <{}> line {}.",
-        var, file_line, fh, n
+        "Use of uninitialized value {} in concatenation (.) or string at /usr/share/perl5/Debconf/Format/822.pm line {}{}.",
+        var,
+        file_line,
+        crate::frontend::input_loc_pub()
     );
 }
 

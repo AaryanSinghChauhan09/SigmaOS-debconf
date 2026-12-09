@@ -24,6 +24,11 @@ pub fn set_field(name: &str, value: &str) {
     });
 }
 
+/// perl `exists $config->{$field}`.
+pub fn field_exists(name: &str) -> bool {
+    FIELDS.with(|f| f.borrow().contains_key(name))
+}
+
 pub fn config_value(_which: &str) -> String {
     // `Debconf::Config->config` returns the Config: stanza's driver name
     // stored under field 'config'; `->templates` likewise.
@@ -82,6 +87,174 @@ pub fn priority_value() -> String {
     "high".to_string()
 }
 
+/// `Debconf::Config->frontend` — env (exists) → config field (exists)
+/// → debconf/frontend question (lcfirst value) → 'dialog'.
+pub fn frontend() -> String {
+    if let Some(v) = env_get("DEBIAN_FRONTEND") {
+        return v;
+    }
+    if field_exists("frontend") {
+        return field("frontend");
+    }
+    if let Some(q) = super::question::Question::get("debconf/frontend") {
+        let val = lcfirst(&q.value());
+        if !val.is_empty() {
+            return val;
+        }
+    }
+    "dialog".to_string()
+}
+
+/// `Debconf::Config->frontend($v)` setter.
+pub fn set_frontend(v: &str) {
+    set_field("frontend", v);
+}
+
+/// `Debconf::Config->frontend_forced` — truthy perl semantics.
+pub fn frontend_forced() -> bool {
+    perl_truthy(&field("frontend_forced"))
+}
+
+/// `Debconf::Config->frontend_forced($v)` — set when arg defined or
+/// DEBIAN_FRONTEND exists.
+pub fn set_frontend_forced(v: Option<&str>) {
+    if v.is_some() || env_get("DEBIAN_FRONTEND").is_some() {
+        set_field("frontend_forced", v.unwrap_or(""));
+    }
+}
+
+/// perl truthiness: undef/''/'0' are false.
+pub fn perl_truthy(s: &str) -> bool {
+    !s.is_empty() && s != "0"
+}
+
+/// `Debconf::Config->priority` — env → field(exists) → question →
+/// 'high'.
+pub fn priority() -> String {
+    if let Some(v) = env_get("DEBIAN_PRIORITY") {
+        return v;
+    }
+    if field_exists("priority") {
+        return field("priority");
+    }
+    if let Some(q) = super::question::Question::get("debconf/priority") {
+        let val = q.value();
+        if !val.is_empty() {
+            return val;
+        }
+    }
+    "high".to_string()
+}
+
+/// `Debconf::Config->priority($v)` — validates; invalid values warn
+/// via perl `warn` (location suffix at Config.pm:223/224) and are
+/// not stored.
+pub fn set_priority(v: &str) {
+    if !super::priority::valid(v) {
+        // Debconf::Log::warn — "debconf: ..." unless nowarnings=yes.
+        super::driver::warn(&[format!("Ignoring invalid priority \"{}\"", v)]);
+        super::driver::warn(&[format!(
+            "Valid priorities are: {}",
+            super::priority::list().join(" ")
+        )]);
+    } else {
+        set_field("priority", v);
+    }
+}
+
+/// `Debconf::Config->terse` — env(exists) → field(exists) → 'false'.
+pub fn terse() -> String {
+    if let Some(v) = env_get("DEBCONF_TERSE") {
+        return v;
+    }
+    if field_exists("terse") {
+        return field("terse");
+    }
+    "false".to_string()
+}
+
+/// `Debconf::Config->terse($v)` setter.
+pub fn set_terse(v: &str) {
+    set_field("terse", v);
+}
+
+/// `Debconf::Config->nowarnings` — env → field(exists) → 'false'.
+pub fn nowarnings() -> String {
+    if let Some(v) = env_get("DEBCONF_NOWARNINGS") {
+        return v;
+    }
+    if field_exists("nowarnings") {
+        return field("nowarnings");
+    }
+    "false".to_string()
+}
+
+/// `Debconf::Config->debug` — env → field(exists) → ''.
+pub fn debug() -> String {
+    if let Some(v) = env_get("DEBCONF_DEBUG") {
+        return v;
+    }
+    if field_exists("debug") {
+        return field("debug");
+    }
+    String::new()
+}
+
+/// `Debconf::Config->admin_email` — env → field(exists) → 'root'.
+pub fn admin_email() -> String {
+    if let Some(v) = env_get("DEBCONF_ADMIN_EMAIL") {
+        return v;
+    }
+    if field_exists("admin_email") {
+        return field("admin_email");
+    }
+    "root".to_string()
+}
+
+/// `Debconf::Config->noninteractive_seen`.
+pub fn noninteractive_seen() -> String {
+    if let Some(v) = env_get("DEBCONF_NONINTERACTIVE_SEEN") {
+        return v;
+    }
+    if field_exists("noninteractive_seen") {
+        return field("noninteractive_seen");
+    }
+    "false".to_string()
+}
+
+/// `Debconf::Config->c_values`.
+pub fn c_values() -> String {
+    if let Some(v) = env_get("DEBCONF_C_VALUES") {
+        return v;
+    }
+    if field_exists("c_values") {
+        return field("c_values");
+    }
+    "false".to_string()
+}
+
+/// AUTOLOAD fields `reshow`, `log`, etc — field(exists) ? value : ''.
+pub fn autoload_field(name: &str) -> String {
+    if field_exists(name) {
+        field(name)
+    } else {
+        String::new()
+    }
+}
+
+/// AUTOLOAD setter for arbitrary config fields.
+pub fn autoload_set(name: &str, value: &str) {
+    set_field(name, value);
+}
+
+fn lcfirst(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_lowercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
 pub fn frontend_value() -> String {
     if let Some(v) = env_get("DEBIAN_FRONTEND") {
         return v;
@@ -98,14 +271,6 @@ pub fn frontend_value() -> String {
         }
     }
     "dialog".to_string()
-}
-
-fn lcfirst(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        Some(f) => f.to_lowercase().collect::<String>() + c.as_str(),
-        None => String::new(),
-    }
 }
 
 /// Config file search list.

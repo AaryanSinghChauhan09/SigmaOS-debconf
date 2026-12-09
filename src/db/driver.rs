@@ -293,6 +293,13 @@ impl Default for Cache {
     }
 }
 
+thread_local! {
+    /// Set when a Stack `_change` forwards an undef value — the
+    /// concrete driver's `set` then stores an undef field (perl
+    /// passes the undef through untouched).
+    pub static PENDING_UNDEF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Default CRUD implementations shared by cache-backed drivers —
 /// implemented as free functions taking (&Base, &Cache, load_fn).
 pub mod crud {
@@ -405,9 +412,12 @@ pub mod crud {
         let mut entries = cache.entries.borrow_mut();
         if let Some(Some(entry)) = entries.get_mut(item) {
             cache.dirty.borrow_mut().insert(item.to_string(), true);
-            entry
-                .fields
-                .insert(field.to_string(), Some(value.to_string()));
+            let stored = if super::PENDING_UNDEF.with(|f| f.get()) {
+                None
+            } else {
+                Some(value.to_string())
+            };
+            entry.fields.insert(field.to_string(), stored);
             return Some(value.to_string());
         }
         None

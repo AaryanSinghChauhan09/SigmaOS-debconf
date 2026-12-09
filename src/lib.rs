@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod db;
+pub mod frontend;
 
 use std::collections::BTreeMap;
 use std::fs;

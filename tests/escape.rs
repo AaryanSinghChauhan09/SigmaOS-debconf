@@ -16,7 +16,9 @@ fn run(args: &[&str], input: &[u8]) -> (Vec<u8>, Vec<u8>, i32) {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(input).unwrap();
+    // Child may exit on a usage error before consuming all input —
+    // EPIPE on write is not a test failure.
+    let _ = child.stdin.take().unwrap().write_all(input);
     let out = child.wait_with_output().unwrap();
     (out.stdout, out.stderr, out.status.code().unwrap_or(-1))
 }

@@ -20,6 +20,9 @@ impl FileDriver {
         let base = Base::new(params);
         let get = |k: &str| params.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
 
+        // File.pm — eval "use Debconf::Format::$format" runs per driver.
+        crate::frontend::eval_tick();
+
         let mode = match get("mode") {
             Some(m) => parse_octal(&m),
             None => 0o600,

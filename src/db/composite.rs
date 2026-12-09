@@ -356,6 +356,21 @@ impl Driver for StackDriver {
             &[item, field, value],
         )
     }
+    fn setfield_opt(&self, item: &str, field: &str, value: Option<&str>) -> Option<String> {
+        if value.is_none() {
+            // Stack.pm:112 — _change debug string interpolates @_;
+            // undef value is $_[1].
+            eprintln!(
+                "Use of uninitialized value $_[1] in join or string at /usr/share/perl5/Debconf/DbDriver/Stack.pm line 112{}.",
+                crate::frontend::input_loc_pub()
+            );
+            super::driver::PENDING_UNDEF.with(|f| f.set(true));
+            let r = self.setfield(item, field, "");
+            super::driver::PENDING_UNDEF.with(|f| f.set(false));
+            return r;
+        }
+        self.setfield(item, field, value.unwrap())
+    }
     fn removefield(&self, item: &str, field: &str) -> Option<()> {
         let r = self.change(
             "removefield",
@@ -730,6 +745,7 @@ impl PipeDriver {
         if format_name.is_empty() {
             base.error(&["No format specified".to_string()]);
         }
+        crate::frontend::eval_tick();
         if format_name != "822" {
             base.error(&[format!(
                 "Error setting up format object {}: Can't locate Debconf/Format/{}.pm in @INC",
