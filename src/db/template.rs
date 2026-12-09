@@ -65,6 +65,28 @@ fn tdb() -> Option<Rc<dyn Driver>> {
 impl Template {
     /// `Template::get` — cached object or fresh if db has the template.
     pub fn get(name: &str) -> Option<Rc<Template>> {
+        Self::get_opt(Some(name))
+    }
+
+    /// `Template::get` with a possibly-undef name — perl warns at
+    /// Template.pm:87 (`exists` on undef key) and Cache.pm:41 twice
+    /// (exists + hash element on undef $item), then returns undef.
+    pub fn get_opt(name: Option<&str>) -> Option<Rc<Template>> {
+        let name = match name {
+            Some(n) => n,
+            None => {
+                eprintln!(
+                    "Use of uninitialized value $template in exists at /usr/share/perl5/Debconf/Template.pm line 87."
+                );
+                eprintln!(
+                    "Use of uninitialized value $item in exists at /usr/share/perl5/Debconf/DbDriver/Cache.pm line 41."
+                );
+                eprintln!(
+                    "Use of uninitialized value $item in hash element at /usr/share/perl5/Debconf/DbDriver/Cache.pm line 41."
+                );
+                return None;
+            }
+        };
         if let Some(t) = TEMPLATES.with(|t| t.borrow().get(name).cloned()) {
             return Some(t);
         }

@@ -1,13 +1,26 @@
 //! `Debconf::Format::822` — config.dat/templates.dat record format.
+//!
+//! Line-based reader (`local $/= "\n"`) with perl warning fidelity:
+//! undef values in fields/variables/owners/flags produce
+//! `Use of uninitialized value` diagnostics at the exact perl line
+//! numbers, suffixed `, <FH> line|chunk N.` where N is `$.`.
 
 use super::Entry;
 use std::io::{BufRead, Write};
+
+/// What a driver passes so warnings carry the right `$.`/handle label.
+pub struct ReadCtx<'a> {
+    /// perl filehandle display name: `__ANONIO__`, `STDIN`, or a path.
+    pub fh_name: &'a str,
+    /// `$.` — cumulative lines read from this handle so far.
+    pub line_no: &'a mut u64,
+}
 
 /// Result of one `Debconf::Format::822::read` call.
 pub enum ReadResult {
     /// (name, entry) — perl returns `($name, \%ret)`.
     Record(String, Entry),
-    /// perl `return` with undef — EOF or nameless record.
+    /// perl bare `return` — nameless record or EOF (empty list).
     None,
 }
 
@@ -16,10 +29,19 @@ fn is_perl_space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
 }
 
-/// `Debconf::Format::822::read($fh)` — reads one record.
-/// `eof_hit` is set when a readline hits EOF (perl `eof` semantics:
-/// true only after a read attempt fails).
-pub fn read_record<R: BufRead>(fh: &mut R, eof_hit: &mut bool) -> ReadResult {
+fn warn_uninit(var: &str, op: &str, file_line: u32, ctx: Option<&ReadCtx>) {
+    let suffix = match ctx {
+        Some(c) => format!(", <{}> line {}.", c.fh_name, c.line_no),
+        None => String::new(),
+    };
+    eprintln!(
+        "Use of uninitialized value {} in {} at /usr/share/perl5/Debconf/Format/822.pm line {}{}",
+        var, op, file_line, suffix
+    );
+}
+
+/// `Debconf::Format::822::read($fh)`.
+pub fn read_record<R: BufRead>(fh: &mut R, ctx: &mut ReadCtx) -> ReadResult {
     let mut name: Option<String> = None;
     let mut entry = Entry::default();
     let mut invars = false;
@@ -27,17 +49,10 @@ pub fn read_record<R: BufRead>(fh: &mut R, eof_hit: &mut bool) -> ReadResult {
     loop {
         let mut line = Vec::new();
         match fh.read_until(b'\n', &mut line) {
-            Ok(0) => {
-                *eof_hit = true;
-                break;
-            }
+            Ok(0) | Err(_) => break,
             Ok(_) => {}
-            Err(_) => {
-                *eof_hit = true;
-                break;
-            }
         }
-        // chomp — removes only the trailing "\n" ($/ = "\n").
+        *ctx.line_no += 1;
         if line.last() == Some(&b'\n') {
             line.pop();
         }
@@ -47,7 +62,6 @@ pub fn read_record<R: BufRead>(fh: &mut R, eof_hit: &mut bool) -> ReadResult {
 
         if invars {
             if is_perl_space(line[0]) {
-                // s/^\s+// then split /\s*=\s?/ limit 2
                 let mut i = 0;
                 while i < line.len() && is_perl_space(line[i]) {
                     i += 1;
@@ -56,16 +70,15 @@ pub fn read_record<R: BufRead>(fh: &mut R, eof_hit: &mut bool) -> ReadResult {
                 match find_eq(l) {
                     Some((ke, vstart)) => {
                         let var = String::from_utf8_lossy(&l[..ke]).into_owned();
-                        let value = unescape_n(&l[vstart..]);
+                        let value = unescape_n_opt(&l[vstart..]);
                         entry.variables.insert(var, value);
                     }
                     None => {
-                        // split returns the whole string; $value is undef —
-                        // perl warns on the s/// and stores undef. We store
-                        // the empty string (undef stringifies identically on
-                        // output paths exercised here).
+                        // split returns one element → $value undef →
+                        // s/// warns (822.pm:38), stores undef.
                         let var = String::from_utf8_lossy(l).into_owned();
-                        entry.variables.insert(var, String::new());
+                        warn_uninit("$value", "substitution (s///)", 38, Some(ctx));
+                        entry.variables.insert(var, None);
                     }
                 }
                 continue;
@@ -74,21 +87,28 @@ pub fn read_record<R: BufRead>(fh: &mut R, eof_hit: &mut bool) -> ReadResult {
             }
         }
 
-        // split /:\s?/ limit 2 — first colon, ONE optional \s after.
-        let (key_raw, value_raw) = match find_colon(&line) {
-            Some((k, v)) => (k, v),
-            None => (&line[..], &[][..]),
+        // split /:\s?/ limit 2
+        let (key_raw, value_raw): (&[u8], Option<&[u8]>) = match find_colon(&line) {
+            Some((k, v)) => (k, Some(v)),
+            None => (&line[..], None),
         };
         let key = String::from_utf8_lossy(key_raw).to_ascii_lowercase();
         match key.as_str() {
             "owners" => {
-                // raw value (no \\n unescape) split /,\s+/
-                for owner in split_comma_ws(value_raw) {
+                let v = value_raw.unwrap_or(&[]);
+                if value_raw.is_none() {
+                    warn_uninit_split(50, ctx);
+                }
+                for owner in split_comma_ws(v) {
                     entry.owners.insert(owner);
                 }
             }
             "flags" => {
-                for flag in split_comma_ws(value_raw) {
+                let v = value_raw.unwrap_or(&[]);
+                if value_raw.is_none() {
+                    warn_uninit_split(55, ctx);
+                }
+                for flag in split_comma_ws(v) {
                     entry.flags.insert(flag, "true".to_string());
                 }
             }
@@ -96,11 +116,17 @@ pub fn read_record<R: BufRead>(fh: &mut R, eof_hit: &mut bool) -> ReadResult {
                 invars = true;
             }
             "name" => {
-                name = Some(String::from_utf8_lossy(value_raw).into_owned());
+                name = value_raw.map(|v| String::from_utf8_lossy(v).into_owned());
             }
-            _ if !key.is_empty() => {
-                entry.fields.insert(key, unescape_n(value_raw));
-            }
+            _ if !key.is_empty() => match value_raw {
+                Some(v) => {
+                    entry.fields.insert(key, Some(unescape_n(v)));
+                }
+                None => {
+                    warn_uninit("$value", "substitution (s///)", 66, Some(ctx));
+                    entry.fields.insert(key, None);
+                }
+            },
             _ => {}
         }
     }
@@ -111,7 +137,16 @@ pub fn read_record<R: BufRead>(fh: &mut R, eof_hit: &mut bool) -> ReadResult {
     }
 }
 
+fn warn_uninit_split(line: u32, ctx: &mut ReadCtx) {
+    let suffix = format!(", <{}> line {}.", ctx.fh_name, ctx.line_no);
+    eprintln!(
+        "Use of uninitialized value $value in split at /usr/share/perl5/Debconf/Format/822.pm line {}{}",
+        line, suffix
+    );
+}
+
 /// Find `:` + optional single \s; returns (key_bytes, value_bytes).
+/// `None` value part means the line had no colon (perl: $value undef).
 fn find_colon(line: &[u8]) -> Option<(&[u8], &[u8])> {
     let pos = line.iter().position(|&b| b == b':')?;
     let mut vstart = pos + 1;
@@ -122,7 +157,7 @@ fn find_colon(line: &[u8]) -> Option<(&[u8], &[u8])> {
 }
 
 /// Variable split /\s*=\s?/ — key excludes \s* before '=', value skips
-/// ONE optional \s after '='. Returns (key_end, value_start).
+/// ONE optional \s after '='.
 fn find_eq(l: &[u8]) -> Option<(usize, usize)> {
     let eq = l.iter().position(|&b| b == b'=')?;
     let mut ke = eq;
@@ -138,6 +173,14 @@ fn find_eq(l: &[u8]) -> Option<(usize, usize)> {
 
 /// `s/\\n/\n/g` — literal backslash-n → newline.
 fn unescape_n(v: &[u8]) -> String {
+    String::from_utf8_lossy(&unescape_n_bytes(v)).into_owned()
+}
+
+fn unescape_n_opt(v: &[u8]) -> Option<String> {
+    Some(unescape_n(v))
+}
+
+fn unescape_n_bytes(v: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(v.len());
     let mut i = 0;
     while i < v.len() {
@@ -149,7 +192,7 @@ fn unescape_n(v: &[u8]) -> String {
             i += 1;
         }
     }
-    String::from_utf8_lossy(&out).into_owned()
+    out
 }
 
 /// `split(/,\s+/, $value)` — comma + REQUIRED whitespace run.
@@ -177,11 +220,29 @@ fn split_comma_ws(v: &[u8]) -> Vec<String> {
 }
 
 /// `Debconf::Format::822::write($fh, \%data, $name)`.
-pub fn write_record<W: Write>(fh: &mut W, entry: &Entry, name: &str) -> std::io::Result<()> {
+/// `line_no` is the writer's `$.`-equivalent for warning suffixes.
+pub fn write_record<W: Write>(
+    fh: &mut W,
+    entry: &Entry,
+    name: &str,
+    fh_name: &str,
+    line_no: &mut u64,
+) -> std::io::Result<()> {
     writeln!(fh, "Name: {}", name)?;
     for (field, val) in &entry.fields {
-        let v = val.replace('\n', "\\n");
-        writeln!(fh, "{}: {}", ucfirst(field), v)?;
+        match val {
+            Some(v) => {
+                let v = v.replace('\n', "\\n");
+                writeln!(fh, "{}: {}", ucfirst(field), v)?;
+            }
+            None => {
+                // $val=~s/\n/\\n/g on undef (822.pm:84) then
+                // print with undef (822.pm:85).
+                warn_write("$val", "substitution (s///)", 84, fh_name, *line_no);
+                warn_write_concat("$val", 85, fh_name, *line_no);
+                writeln!(fh, "{}: ", ucfirst(field))?;
+            }
+        }
     }
     if !entry.owners.is_empty() {
         writeln!(
@@ -210,12 +271,35 @@ pub fn write_record<W: Write>(fh: &mut W, entry: &Entry, name: &str) -> std::io:
     if !entry.variables.is_empty() {
         writeln!(fh, "Variables:")?;
         for (var, val) in &entry.variables {
-            let v = val.replace('\n', "\\n");
-            writeln!(fh, " {} = {}", var, v)?;
+            match val {
+                Some(v) => {
+                    let v = v.replace('\n', "\\n");
+                    writeln!(fh, " {} = {}", var, v)?;
+                }
+                None => {
+                    warn_write("$val", "substitution (s///)", 101, fh_name, *line_no);
+                    warn_write_concat("$val", 102, fh_name, *line_no);
+                    writeln!(fh, " {} = ", var)?;
+                }
+            }
         }
     }
     writeln!(fh)?;
     Ok(())
+}
+
+fn warn_write(var: &str, op: &str, file_line: u32, fh: &str, n: u64) {
+    eprintln!(
+        "Use of uninitialized value {} in {} at /usr/share/perl5/Debconf/Format/822.pm line {}, <{}> line {}.",
+        var, op, file_line, fh, n
+    );
+}
+
+fn warn_write_concat(var: &str, file_line: u32, fh: &str, n: u64) {
+    eprintln!(
+        "Use of uninitialized value {} in concatenation (.) or string at /usr/share/perl5/Debconf/Format/822.pm line {}, <{}> line {}.",
+        var, file_line, fh, n
+    );
 }
 
 /// perl `ucfirst` under C locale — ASCII a-z only.

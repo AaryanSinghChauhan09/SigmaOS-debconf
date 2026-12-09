@@ -22,6 +22,10 @@ name = "debconf-set-selections"
 path = "src/bin/set_selections.rs"
 
 [[bin]]
+name = "debconf-copydb"
+path = "src/bin/copydb.rs"
+
+[[bin]]
 name = "debconf-escape"
 path = "src/bin/escape.rs"
 

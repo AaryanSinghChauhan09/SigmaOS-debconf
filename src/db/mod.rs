@@ -28,8 +28,9 @@ pub mod template;
 #[derive(Debug, Clone, Default)]
 pub struct Entry {
     pub owners: BTreeSet<String>,
-    pub fields: BTreeMap<String, String>,
-    pub variables: BTreeMap<String, String>,
+    /// undef-able values (perl hash elements can be undef).
+    pub fields: BTreeMap<String, Option<String>>,
+    pub variables: BTreeMap<String, Option<String>>,
     pub flags: BTreeMap<String, String>,
 }
 
@@ -59,6 +60,10 @@ pub trait Driver {
     fn owners(&self, item: &str) -> Vec<String>;
     fn getfield(&self, item: &str, field: &str) -> Option<String>;
     fn setfield(&self, item: &str, field: &str, value: &str) -> Option<String>;
+    /// perl setfield with a possibly-undef value.
+    fn setfield_opt(&self, item: &str, field: &str, value: Option<&str>) -> Option<String> {
+        self.setfield(item, field, value.unwrap_or_default())
+    }
     fn removefield(&self, item: &str, field: &str) -> Option<()>;
     fn fields(&self, item: &str) -> Vec<String>;
     fn getflag(&self, item: &str, flag: &str) -> Option<String>;
@@ -66,6 +71,9 @@ pub trait Driver {
     fn flags(&self, item: &str) -> Vec<String>;
     fn getvariable(&self, item: &str, var: &str) -> Option<String>;
     fn setvariable(&self, item: &str, var: &str, value: &str) -> Option<String>;
+    fn setvariable_opt(&self, item: &str, var: &str, value: Option<&str>) -> Option<String> {
+        self.setvariable(item, var, value.unwrap_or_default())
+    }
     fn variables(&self, item: &str) -> Vec<String>;
     fn remove(&self, item: &str) -> Option<()>;
     /// `Debconf::DbDriver::Copy::copy` semantics — only meaningful on
@@ -135,7 +143,7 @@ pub fn makedriver(params: &[(String, String)]) -> Result<Rc<dyn Driver>, String>
         Some(t) if !t.is_empty() => t,
         _ => {
             return Err(
-                "driver type not specified (perhaps you need to re-read debconf.conf(5))"
+                "driver type not specified (perhaps you need to re-read debconf.conf(5)) at /usr/share/perl5/Debconf/Db.pm line 36.\n"
                     .to_string(),
             )
         }

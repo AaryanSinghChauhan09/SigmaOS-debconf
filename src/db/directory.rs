@@ -25,6 +25,8 @@ pub struct DirBase {
     pub cache: Cache,
     /// PackageDir: files already loaded.
     pub loaded: RefCell<std::collections::HashSet<String>>,
+    /// `$.` per file handle label → line count.
+    pub line_nos: RefCell<std::collections::HashMap<String, u64>>,
 }
 
 impl DirBase {
@@ -103,20 +105,31 @@ impl DirBase {
         }
         match std::fs::File::open(&file) {
             Ok(f) => {
+                use std::io::BufRead;
                 let mut reader = std::io::BufReader::new(f);
-                let mut eof_hit = false;
-                match format::read_record(&mut reader, &mut eof_hit) {
-                    format::ReadResult::Record(_n, e) => {
-                        // perl: cacheadd(read(...)) — read's first return
-                        // is the item name from the record; but Directory
-                        // loads under... check: cacheadd($item,$entry)
-                        // where $item is read's first retval. Format 822
-                        // read returns the record name — for Directory
-                        // that's the item itself typically.
-                        self.cache.cacheadd(item, e);
+                let fh_label = file.display().to_string();
+                loop {
+                    if reader.fill_buf().map(|b| b.is_empty()).unwrap_or(true) {
+                        break;
                     }
-                    format::ReadResult::None => {
-                        self.cache.cacheadd(item, Entry::default());
+                    let mut ln = self.line_nos.borrow().get(&fh_label).copied().unwrap_or(0);
+                    let mut ctx = format::ReadCtx {
+                        fh_name: "__ANONIO__",
+                        line_no: &mut ln,
+                    };
+                    match format::read_record(&mut reader, &mut ctx) {
+                        format::ReadResult::Record(n, e) => {
+                            self.line_nos.borrow_mut().insert(fh_label.clone(), ln);
+                            self.cache.cacheadd(&n, e);
+                        }
+                        format::ReadResult::None => {
+                            self.line_nos.borrow_mut().insert(fh_label.clone(), ln);
+                            // cacheadd(undef, undef) — Cache.pm:58 exists
+                            // warns "in exists"; assignment warns
+                            // "hash element" (both undef $item).
+                            cacheadd_warn();
+                            self.cache.cacheadd("", Entry::default());
+                        }
                     }
                 }
             }
@@ -167,7 +180,8 @@ impl DirBase {
         {
             use std::io::Write;
             let mut w = std::io::BufWriter::new(&mut fh);
-            if format::write_record(&mut w, data, item).is_err() {
+            let mut ln = 0u64;
+            if format::write_record(&mut w, data, item, "__ANONIO__", &mut ln).is_err() {
                 self.base
                     .error(&[format!("could not write {}-new: {}", file_s, "")]);
             }
@@ -252,6 +266,7 @@ impl DirectoryDriver {
             format_name: String::new(),
             cache: Cache::new(),
             loaded: RefCell::new(std::collections::HashSet::new()),
+            line_nos: RefCell::new(std::collections::HashMap::new()),
         };
         d.init_dir(params);
 
@@ -472,6 +487,7 @@ impl DirTreeDriver {
             format_name: String::new(),
             cache: Cache::new(),
             loaded: RefCell::new(std::collections::HashSet::new()),
+            line_nos: RefCell::new(std::collections::HashMap::new()),
         };
         // init_dir reads extension param itself
         d.init_dir(&params2);
@@ -582,7 +598,8 @@ impl DirTreeDriver {
         {
             use std::io::Write;
             let mut w = std::io::BufWriter::new(&mut fh);
-            if format::write_record(&mut w, data, item).is_err() {
+            let mut ln = 0u64;
+            if format::write_record(&mut w, data, item, "__ANONIO__", &mut ln).is_err() {
                 self.d
                     .base
                     .error(&[format!("could not write {}-new: {}", file_s, "")]);
@@ -849,6 +866,7 @@ impl PackageDirDriver {
             format_name: String::new(),
             cache: Cache::new(),
             loaded: RefCell::new(std::collections::HashSet::new()),
+            line_nos: RefCell::new(std::collections::HashMap::new()),
         };
         d.init_dir(params);
 
@@ -923,17 +941,33 @@ impl PackageDirDriver {
         }
         match std::fs::File::open(file) {
             Ok(f) => {
+                use std::io::BufRead;
                 let mut reader = std::io::BufReader::new(f);
-                let mut eof_hit = false;
+                let fh_label = file.to_string();
                 loop {
-                    if eof_hit {
+                    if reader.fill_buf().map(|b| b.is_empty()).unwrap_or(true) {
                         break;
                     }
-                    match format::read_record(&mut reader, &mut eof_hit) {
+                    let mut ln = self
+                        .d
+                        .line_nos
+                        .borrow()
+                        .get(&fh_label)
+                        .copied()
+                        .unwrap_or(0);
+                    let mut ctx = format::ReadCtx {
+                        fh_name: "__ANONIO__",
+                        line_no: &mut ln,
+                    };
+                    match format::read_record(&mut reader, &mut ctx) {
                         format::ReadResult::Record(n, e) => {
+                            self.d.line_nos.borrow_mut().insert(fh_label.clone(), ln);
                             self.d.cache.cacheadd(&n, e);
                         }
-                        format::ReadResult::None => break,
+                        format::ReadResult::None => {
+                            self.d.line_nos.borrow_mut().insert(fh_label.clone(), ln);
+                            self.d.cache.cacheadd("", Entry::default());
+                        }
                     }
                 }
             }
@@ -1152,7 +1186,8 @@ impl Driver for PackageDirDriver {
                     let mut w = std::io::BufWriter::new(&mut fh);
                     for (item, entry, _) in &recs {
                         if let Some(e) = entry {
-                            let _ = format::write_record(&mut w, e, item);
+                            let mut ln = 0u64;
+                            let _ = format::write_record(&mut w, e, item, "__ANONIO__", &mut ln);
                         }
                     }
                     let _ = w.flush();
@@ -1173,4 +1208,14 @@ impl Driver for PackageDirDriver {
             }
         }
     }
+}
+
+/// Cache.pm cacheadd() undef-$item warnings (lines 58/60).
+fn cacheadd_warn() {
+    eprintln!(
+        "Use of uninitialized value $item in exists at /usr/share/perl5/Debconf/DbDriver/Cache.pm line 58."
+    );
+    eprintln!(
+        "Use of uninitialized value $item in hash element at /usr/share/perl5/Debconf/DbDriver/Cache.pm line 60."
+    );
 }

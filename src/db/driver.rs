@@ -168,12 +168,16 @@ where
     if base.accept_type.is_some() || base.reject_type.is_some() {
         let t = match typ {
             Some(t) if !t.is_empty() => t.to_string(),
-            _ => match getfield(item, "template") {
-                Some(tpl) => template::Template::get(&tpl)
-                    .and_then(|t| t.field("type"))
-                    .unwrap_or_default(),
-                None => return true, // no type to act on
-            },
+            _ => {
+                // Template->get($this->getfield($name,'template')) —
+                // undef propagates (with warnings); `return 1 unless
+                // $template` accepts the item when no template object.
+                let tpl = getfield(item, "template");
+                match template::Template::get_opt(tpl.as_deref()) {
+                    None => return true,
+                    Some(t) => t.field("type").unwrap_or_default(),
+                }
+            }
         };
         if let Some(re) = &base.accept_type {
             if !re.is_match(&t) {
@@ -378,7 +382,12 @@ pub mod crud {
     }
 
     pub fn getfield(cache: &Cache, item: &str, field: &str, load: &dyn Fn(&str)) -> Option<String> {
-        cache.cached(item, |i| load(i))?.fields.get(field).cloned()
+        cache
+            .cached(item, |i| load(i))?
+            .fields
+            .get(field)
+            .cloned()
+            .flatten()
     }
 
     pub fn setfield(
@@ -396,7 +405,9 @@ pub mod crud {
         let mut entries = cache.entries.borrow_mut();
         if let Some(Some(entry)) = entries.get_mut(item) {
             cache.dirty.borrow_mut().insert(item.to_string(), true);
-            entry.fields.insert(field.to_string(), value.to_string());
+            entry
+                .fields
+                .insert(field.to_string(), Some(value.to_string()));
             return Some(value.to_string());
         }
         None
@@ -474,7 +485,12 @@ pub mod crud {
         var: &str,
         load: &dyn Fn(&str),
     ) -> Option<String> {
-        cache.cached(item, |i| load(i))?.variables.get(var).cloned()
+        cache
+            .cached(item, |i| load(i))?
+            .variables
+            .get(var)
+            .cloned()
+            .flatten()
     }
 
     pub fn setvariable(
@@ -492,7 +508,9 @@ pub mod crud {
         let mut entries = cache.entries.borrow_mut();
         if let Some(Some(entry)) = entries.get_mut(item) {
             cache.dirty.borrow_mut().insert(item.to_string(), true);
-            entry.variables.insert(var.to_string(), value.to_string());
+            entry
+                .variables
+                .insert(var.to_string(), Some(value.to_string()));
             return Some(value.to_string());
         }
         None
@@ -576,8 +594,14 @@ pub mod crud {
             dest.addowner(item, &owner, &typ);
         }
         for field in src.fields(item) {
-            if let Some(v) = src.getfield(item, &field) {
-                dest.setfield(item, &field, &v);
+            // perl passes getfield's return verbatim — undef included
+            match src.getfield(item, &field) {
+                Some(v) => {
+                    dest.setfield(item, &field, &v);
+                }
+                None => {
+                    dest.setfield_opt(item, &field, None);
+                }
             }
         }
         for flag in src.flags(item) {
@@ -586,8 +610,13 @@ pub mod crud {
             }
         }
         for var in src.variables(item) {
-            if let Some(v) = src.getvariable(item, &var) {
-                dest.setvariable(item, &var, &v);
+            match src.getvariable(item, &var) {
+                Some(v) => {
+                    dest.setvariable(item, &var, &v);
+                }
+                None => {
+                    dest.setvariable_opt(item, &var, None);
+                }
             }
         }
     }

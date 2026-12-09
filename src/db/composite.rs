@@ -20,11 +20,29 @@ impl StackDriver {
         let stack_param = params
             .iter()
             .find(|(k, _)| k == "stack")
-            .map(|(_, v)| v.clone())
-            .unwrap_or_default();
+            .map(|(_, v)| v.clone());
         let mut stack = Vec::new();
-        for name in stack_param.split(',') {
-            let name = name.trim();
+        // perl `split(/\s*,\s/, $this->{stack})` — undef warns at
+        // Stack.pm:22 ("in split", no var name); empty → no names.
+        let names: Vec<String> = match &stack_param {
+            Some(sp) => {
+                let re = regex::Regex::new(r"\s*,\s").unwrap();
+                // perl split (LIMIT=0) drops trailing empty fields
+                let mut v: Vec<String> = re.split(sp).map(|x| x.to_string()).collect();
+                while v.last().map(|x| x.is_empty()).unwrap_or(false) {
+                    v.pop();
+                }
+                v
+            }
+            None => {
+                eprintln!(
+                    "Use of uninitialized value in split at /usr/share/perl5/Debconf/DbDriver/Stack.pm line 22."
+                );
+                Vec::new()
+            }
+        };
+        for name in &names {
+            let name = name.as_str();
             // perl split(/\s*,\s/) — trim each
             match super::driver_by_name(name) {
                 Some(d) => stack.push(d),
@@ -533,6 +551,19 @@ pub struct BackupDriver {
 }
 
 impl BackupDriver {
+    /// perl Backup->new(db => $obj, backupdb => $obj) — params may be
+    /// driver OBJECTS (ref), not names.
+    pub fn with_dbs(name: &str, db: Rc<dyn Driver>, backupdb: Rc<dyn Driver>) -> Self {
+        let mut base = Base::new(&[]);
+        base.name = name.to_string();
+        base.required = false;
+        BackupDriver {
+            base,
+            db: RefCell::new(Some(db)),
+            backupdb: RefCell::new(Some(backupdb)),
+        }
+    }
+
     pub fn new(params: &[(String, String)]) -> Self {
         let base = Base::new(params);
         let get = |k: &str| params.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
@@ -668,8 +699,9 @@ impl Driver for BackupDriver {
     fn remove(&self, _item: &str) -> Option<()> {
         None
     }
-    fn copy(&self, item: &str, src: &Rc<dyn Driver>, dest: &Rc<dyn Driver>) {
-        crud::copy(&self.base.name, item, src, dest);
+    fn copy(&self, item: &str, _src: &Rc<dyn Driver>, _dest: &Rc<dyn Driver>) {
+        // Backup::copy → SUPER::copy($item, $this->{db}, $this->{backupdb})
+        crud::copy(&self.base.name.clone(), item, &self.db(), &self.backupdb());
     }
     fn shutdown(&self) {
         self.backupdb().shutdown();
@@ -733,16 +765,26 @@ impl PipeDriver {
             buf
         };
         let mut reader = std::io::Cursor::new(input);
-        let mut eof_hit = false;
+        let mut ln = 0u64;
         loop {
-            if eof_hit {
+            use std::io::BufRead;
+            if reader.fill_buf().map(|b| b.is_empty()).unwrap_or(true) {
                 break;
             }
-            match format::read_record(&mut reader, &mut eof_hit) {
+            let mut ctx = format::ReadCtx {
+                fh_name: "STDIN",
+                line_no: &mut ln,
+            };
+            match format::read_record(&mut reader, &mut ctx) {
                 format::ReadResult::Record(n, e) => {
                     drv.cache.insert_raw(n, Some(e));
                 }
                 format::ReadResult::None => {
+                    // Pipe.pm:48 `$this->{cache}->{$item}=$cache`
+                    eprintln!(
+                        "Use of uninitialized value $item in hash element at /usr/share/perl5/Debconf/DbDriver/Pipe.pm line 48, <STDIN> line {}.",
+                        ln
+                    );
                     drv.cache.insert_raw(String::new(), None);
                 }
             }
@@ -856,7 +898,8 @@ impl Driver for PipeDriver {
         for item in items {
             let entries = self.cache.entries.borrow();
             if let Some(Some(e)) = entries.get(&item) {
-                let _ = format::write_record(&mut out, e, &item);
+                let mut ln = 0u64;
+                let _ = format::write_record(&mut out, e, &item, "STDOUT", &mut ln);
             }
         }
         // outfd

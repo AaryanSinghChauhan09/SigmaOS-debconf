@@ -11,6 +11,8 @@ pub struct FileDriver {
     pub filename: RefCell<String>,
     pub mode: u32,
     pub cache: Cache,
+    /// `$.` of the read handle (persists for warning suffixes).
+    pub line_no: std::cell::Cell<u64>,
 }
 
 impl FileDriver {
@@ -23,10 +25,16 @@ impl FileDriver {
             None => 0o600,
         };
         let mut b = base;
+        let mut backup_seen = false;
         for (k, v) in params {
             if k == "backup" {
+                backup_seen = true;
                 b.backup = v.eq_ignore_ascii_case("true");
             }
+        }
+        // File.pm:29 — backup defaults to 1 unless the param exists.
+        if !backup_seen {
+            b.backup = true;
         }
 
         let filename_param = get("filename").unwrap_or_default();
@@ -40,7 +48,7 @@ impl FileDriver {
             let dir = &filename[..slash];
             if !dir.is_empty() && !std::path::Path::new(dir).is_dir() {
                 if let Err(e) = std::fs::create_dir(dir) {
-                    b.error(&[format!("mkdir {}:{}", dir, errno_str(&e))]);
+                    b.error(&[format!("mkdir {}: {}", dir, errno_str(&e))]);
                 }
             }
         }
@@ -56,51 +64,45 @@ impl FileDriver {
         );
 
         let path = PathBuf::from(&filename);
-        let mut implicit_readonly = false;
         if !path.exists() && !path.is_symlink() {
             b.backup = false;
-            if let Err(e) = std::fs::OpenOptions::new()
+            if std::fs::OpenOptions::new()
                 .write(true)
                 .create(true)
                 .truncate(true)
                 .mode(mode)
                 .open(&path)
+                .is_err()
             {
-                b.error(&[format!("could not open {}:{}", filename, errno_str(&e))]);
+                b.error(&[format!("could not open {}", filename)]);
             }
         }
 
         // open "+<" unless readonly; failure → implicit readonly
         let mut fh_opt: Option<std::fs::File> = None;
         if !b.readonly {
-            match std::fs::OpenOptions::new()
+            if let Ok(f) = std::fs::OpenOptions::new()
                 .read(true)
                 .write(true)
                 .open(&path)
             {
-                Ok(f) => {
-                    if !try_flock(&f) {
-                        b.error(&[format!(
-                            "{} is locked by another process: {}",
-                            filename,
-                            errno_str(&std::io::Error::last_os_error())
-                        )]);
-                    }
-                    fh_opt = Some(f);
+                if !try_flock(&f) {
+                    b.error(&[format!(
+                        "{} is locked by another process: {}",
+                        filename,
+                        errno_str(&std::io::Error::last_os_error())
+                    )]);
                 }
-                Err(_) => implicit_readonly = true,
+                fh_opt = Some(f);
             }
         }
         if fh_opt.is_none() {
             match std::fs::File::open(&path) {
                 Ok(f) => fh_opt = Some(f),
                 Err(e) => {
-                    b.error(&[format!("could not open {}:{}", filename, errno_str(&e))]);
+                    b.error(&[format!("could not open {}: {}", filename, errno_str(&e))]);
                 }
             }
-        }
-        if b.readonly || implicit_readonly {
-            fh_opt = None; // perl drops the handle for readonly
         }
 
         let drv = FileDriver {
@@ -108,6 +110,7 @@ impl FileDriver {
             filename: RefCell::new(filename),
             mode,
             cache: Cache::new(),
+            line_no: std::cell::Cell::new(0),
         };
 
         // load all records via the write-opened handle (perl keeps _fh)
@@ -116,18 +119,29 @@ impl FileDriver {
             &["loading database".to_string()],
         );
         if let Some(f) = fh_opt {
-            use std::io::BufReader;
-            let mut reader = BufReader::new(&f);
-            let mut eof_hit = false;
+            use std::io::BufRead;
+            let mut reader = std::io::BufReader::new(&f);
+            // `while (! eof $fh)` — eof is true once all input consumed.
             loop {
-                if eof_hit {
+                if reader.fill_buf().map(|b| b.is_empty()).unwrap_or(true) {
                     break;
                 }
-                match format::read_record(&mut reader, &mut eof_hit) {
+                let mut ln = drv.line_no.get();
+                let mut ctx = format::ReadCtx {
+                    fh_name: "__ANONIO__",
+                    line_no: &mut ln,
+                };
+                match format::read_record(&mut reader, &mut ctx) {
                     format::ReadResult::Record(n, e) => {
+                        drv.line_no.set(ln);
                         drv.cache.insert_raw(n, Some(e));
                     }
                     format::ReadResult::None => {
+                        drv.line_no.set(ln);
+                        // `$this->{cache}->{$item}=$cache` with undef
+                        // $item → File.pm:89 "hash element" warning,
+                        // "chunk" suffix (last read was chunk-mode).
+                        perl_warn_chunk("$item", "hash element", 89, "__ANONIO__", ln);
                         drv.cache.insert_raw(String::new(), None);
                     }
                 }
@@ -329,7 +343,7 @@ impl Driver for FileDriver {
             Ok(f) => f,
             Err(e) => {
                 self.base
-                    .error(&[format!("could not write {}:{}", newpath, errno_str(&e))]);
+                    .error(&[format!("could not write {}: {}", newpath, errno_str(&e))]);
                 return;
             }
         };
@@ -354,9 +368,13 @@ impl Driver for FileDriver {
             for item in names {
                 let entries = self.cache.entries.borrow();
                 if let Some(Some(e)) = entries.get(&item) {
-                    if format::write_record(&mut w, e, &item).is_err() {
-                        self.base
-                            .error(&[format!("could not write {}:{}", newpath, "")]);
+                    let mut ln = self.line_no.get();
+                    if let Err(we) = format::write_record(&mut w, e, &item, "__ANONIO__", &mut ln) {
+                        self.base.error(&[format!(
+                            "could not write {}: {}",
+                            newpath,
+                            errno_str(&we)
+                        )]);
                     }
                 }
             }
@@ -373,7 +391,15 @@ impl Driver for FileDriver {
         }
         if let Err(e) = std::fs::rename(&newpath, &filename) {
             self.base
-                .error(&[format!("rename failed:{}", errno_str(&e))]);
+                .error(&[format!("rename failed: {}", errno_str(&e))]);
         }
     }
+}
+
+/// perl `Use of uninitialized value $X in OP at FILE line N, <FH> chunk M.`
+pub(crate) fn perl_warn_chunk(var: &str, op: &str, line: u32, fh: &str, n: u64) {
+    eprintln!(
+        "Use of uninitialized value {} in {} at /usr/share/perl5/Debconf/DbDriver/File.pm line {}, <{}> chunk {}.",
+        var, op, line, fh, n
+    );
 }
