@@ -62,6 +62,15 @@ fn tdb() -> Option<Rc<dyn Driver>> {
     super::templates_db()
 }
 
+/// perl `Can't call method "$m" on an undefined value at FILE line N.`
+fn cant_call(method: &str, line: u32) -> ! {
+    eprintln!(
+        "Can't call method \"{}\" on an undefined value at /usr/share/perl5/Debconf/Template.pm line {}.",
+        method, line
+    );
+    std::process::exit(255);
+}
+
 impl Template {
     /// `Template::get` — cached object or fresh if db has the template.
     pub fn get(name: &str) -> Option<Rc<Template>> {
@@ -137,6 +146,13 @@ impl Template {
         Some(String::new())
     }
 
+    /// AUTOLOAD setter — `templates->setfield(name, field, value)`.
+    pub fn set_field(&self, field: &str, value: &str) {
+        if let Some(d) = tdb() {
+            d.setfield(&self.name, field, value);
+        }
+    }
+
     /// `Template::new` — create template + owning question.
     /// Returns the template name on success.
     pub fn new(name: &str, owner: &str, typ: &str) -> Option<Rc<Template>> {
@@ -148,8 +164,9 @@ impl Template {
                     q.addowner(owner, typ);
                 }
             } else {
-                let q = super::question::Question::new(name.to_string(), owner.to_string());
-                q.set_template(Some(name.to_string()));
+                let q = super::question::Question::new(name.to_string(), owner, typ)
+                    .unwrap_or_else(|| cant_call("template", 45));
+                q.set_field("template", name);
             }
             // repair missing questions
             for question in templates.owners(name) {
@@ -158,8 +175,9 @@ impl Template {
                         "warning: possible database corruption. Will attempt to repair by adding back missing question {}.",
                         question
                     )]);
-                    let newq = super::question::Question::new(question.clone(), owner.to_string());
-                    newq.set_template(Some(name.to_string()));
+                    let newq = super::question::Question::new(question.clone(), owner, typ)
+                        .unwrap_or_else(|| cant_call("template", 54));
+                    newq.set_field("template", name);
                 }
             }
             let t = Rc::new(Template {
@@ -175,8 +193,9 @@ impl Template {
                 q.addowner(owner, typ);
             }
         } else {
-            let q = super::question::Question::new(name.to_string(), owner.to_string());
-            q.set_template(Some(name.to_string()));
+            let q = super::question::Question::new(name.to_string(), owner, typ)
+                .unwrap_or_else(|| cant_call("template", 74));
+            q.set_field("template", name);
         }
         templates.addowner(name, name, typ)?;
         templates.setfield(name, "type", typ);

@@ -36,12 +36,23 @@ impl Question {
         None
     }
 
-    pub fn new(name: String, _owner: String) -> Rc<Question> {
+    /// `Question::new` — perl dies if the name is already cached;
+    /// returns undef when `addowner` fails.
+    pub fn new(name: String, owner: &str, typ: &str) -> Option<Rc<Question>> {
+        if QUESTIONS.with(|q| q.borrow().contains_key(&name)) {
+            eprintln!(
+                "A question called \"{}\" already exists at /usr/share/perl5/Debconf/Question.pm line 24.",
+                name
+            );
+            std::process::exit(255);
+        }
         let q = Rc::new(Question { name: name.clone() });
+        cdb().and_then(|d| d.addowner(&name, owner, typ))?;
+        q.set_flag_raw("seen", "false");
         QUESTIONS.with(|m| {
             m.borrow_mut().insert(name, q.clone());
         });
-        q
+        Some(q)
     }
 
     /// `Question::iterator` — all config db items.
@@ -219,6 +230,34 @@ impl Question {
             return Some(v);
         }
         self.template().and_then(|t| t.field(flag))
+    }
+
+    /// `flag($flag, $value)` setter — isdefault maps onto seen inverted.
+    pub fn set_flag(&self, flag: &str, value: &str) {
+        if flag == "isdefault" {
+            let v = if value == "true" { "false" } else { "true" };
+            self.set_flag_raw("seen", v);
+            return;
+        }
+        self.set_flag_raw(flag, value);
+    }
+
+    fn set_flag_raw(&self, flag: &str, value: &str) {
+        if let Some(d) = cdb() {
+            d.setflag(&self.name, flag, value);
+        }
+    }
+
+    /// AUTOLOAD setter — `config->setfield(name, field, value)`.
+    pub fn set_field(&self, field: &str, value: &str) {
+        if let Some(d) = cdb() {
+            d.setfield(&self.name, field, value);
+        }
+    }
+
+    /// `$question->value($v)` — AUTOLOAD → setfield 'value'.
+    pub fn set_value(&self, value: &str) {
+        self.set_field("value", value);
     }
 
     pub fn variable(&self, var: &str) -> Option<String> {
