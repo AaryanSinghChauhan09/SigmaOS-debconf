@@ -8,11 +8,11 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-debconf
 - **Description:** debconf protocol: frontend/backend wire protocol, selections store, question database
-- **Implementation:** Rust crate — 27 source file(s), ~14338 LOC
+- **Implementation:** Rust crate — 29 source file(s), ~17084 LOC
 - **Language:** rust · **Maturity:** Implemented
 - **Tests:** `tests/` present · **CI workflows:** 1
-- **Last commit:** Port Debconf frontend/ConfModule subsystem + debconf & debconf-communicate (2026-12-09)
-- **Working tree:** 5 uncommitted change(s)
+- **Last commit:** Port debconf-apt-progress onto the frontend/ConfModule stack (2026-12-09)
+- **Working tree:** clean
 
 ## Connection status
 
@@ -20,7 +20,7 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 - **Unpushed commits:** 0
 - **Registry:** declared in COMPONENTS.toml
 - **Interconnect:** `tools-sigmaos.sh` present
-- **Provides:** sigmaos-debconf-communicate, debconf-get-selections, debconf-set-selections, debconf-escape
+- **Provides:** sigmaos-debconf-communicate, debconf, debconf-get-selections, debconf-set-selections, debconf-copydb, debconf-show, debconf-escape, debconf-apt-progress, dpkg-preconfigure, dpkg-reconfigure
 - **Depends on:** —
 
 ## AI agent rules for future development

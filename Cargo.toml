@@ -37,9 +37,17 @@ path = "src/bin/show.rs"
 name = "debconf-apt-progress"
 path = "src/bin/apt_progress.rs"
 
+[[bin]]
+name = "dpkg-preconfigure"
+path = "src/bin/preconfigure.rs"
+
+[[bin]]
+name = "dpkg-reconfigure"
+path = "src/bin/reconfigure.rs"
+
 [dependencies]
 regex = "1"
-rustix = { version = "1.1.6", features = ["fs", "event", "process", "pipe"] }
+rustix = { version = "1.1.6", features = ["fs", "event", "process", "pipe", "stdio", "termios"] }
 
 [dev-dependencies]
 tempfile = "3"

@@ -1236,79 +1236,9 @@ fn errno_str(e: &std::io::Error) -> String {
     }
 }
 
-/// `Debconf::Template->load($fh, $owner)` — parse 822 template
-/// paragraphs, creating Template objects. Returns Err(die-message).
+/// `Debconf::Template->load($fh, $owner)` — delegate to the faithful
+/// Template.pm port. perl's `$file` is the FileHandle, which
+/// stringifies as "GLOB(0x...)"; we use a stable placeholder.
 fn template_load_file(data: &[u8], owner: &str) -> Result<(), String> {
-    // Reuse the record parser then create templates like perl load:
-    // each paragraph → Template::new(name, owner, type) + setfields.
-    let text = String::from_utf8_lossy(data);
-    for para in split_paragraphs(&text) {
-        let mut fields: Vec<(String, String)> = Vec::new();
-        let mut cur: Option<(String, String)> = None;
-        for line in para.lines() {
-            if let Some(rest) = line.strip_prefix(' ') {
-                if line == " ." {
-                    // extended separator — perl handles extended_;
-                    // our simplified parser stores extended fields
-                    // via the same mechanism as format.rs? For
-                    // templates the extended text lands in
-                    // extended_<field> fields.
-                    continue;
-                }
-                let _ = rest;
-                continue;
-            }
-            if let Some((f, v)) = line.split_once(':') {
-                if let Some(c) = cur.take() {
-                    fields.push(c);
-                }
-                cur = Some((f.trim().to_lowercase(), v.trim().to_string()));
-            }
-        }
-        if let Some(c) = cur.take() {
-            fields.push(c);
-        }
-        let tname = fields
-            .iter()
-            .find(|(f, _)| f == "template")
-            .map(|(_, v)| v.clone());
-        let ttype = fields
-            .iter()
-            .find(|(f, _)| f == "type")
-            .map(|(_, v)| v.clone())
-            .unwrap_or_default();
-        let (tname, ttype) = match (tname, ttype.is_empty()) {
-            (Some(n), false) => (n, ttype),
-            (Some(n), true) => (n, String::new()),
-            _ => continue,
-        };
-        if let Some(t) = Template::new(&tname, owner, &ttype) {
-            for (f, v) in fields {
-                if f == "template" || f == "type" {
-                    continue;
-                }
-                t.set_field(&f, &v);
-            }
-        }
-    }
-    Ok(())
-}
-
-fn split_paragraphs(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    for line in text.lines() {
-        if line.trim().is_empty() {
-            if !cur.trim().is_empty() {
-                out.push(std::mem::take(&mut cur));
-            }
-        } else {
-            cur.push_str(line);
-            cur.push('\n');
-        }
-    }
-    if !cur.trim().is_empty() {
-        out.push(cur);
-    }
-    out
+    crate::db::template::Template::load_data_pub(data, "GLOB(0x0)", owner)
 }

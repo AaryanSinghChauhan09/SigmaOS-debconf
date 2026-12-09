@@ -5,7 +5,8 @@ debconf wire protocol (frontend/backend), selections database
 
 Binaries: `sigmaos-debconf-communicate`, `debconf`,
 `debconf-get-selections`, `debconf-set-selections`, `debconf-copydb`,
-`debconf-show`, `debconf-escape`, `debconf-apt-progress`.
+`debconf-show`, `debconf-escape`, `debconf-apt-progress`,
+`dpkg-preconfigure`, `dpkg-reconfigure`.
 
 `debconf-escape` is differential-verified against the reference perl
 tool: **137/137 scenarios byte-identical** — `-e`/`-u` transforms on

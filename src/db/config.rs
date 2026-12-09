@@ -273,20 +273,39 @@ pub fn frontend_value() -> String {
     "dialog".to_string()
 }
 
-/// Config file search list.
-fn config_files() -> Vec<String> {
-    let mut files = vec![
-        "/etc/debconf.conf".to_string(),
-        "/usr/share/debconf/debconf.conf".to_string(),
-    ];
-    if let Some(custom) = env_get("DEBCONF_SYSTEMRC") {
-        files.insert(0, custom);
-    } else {
-        // (getpwuid($>))[7]."/.debconfrc" — home dir of effective uid.
-        let home = std::env::var("HOME").unwrap_or_default();
-        files.insert(0, format!("{}/.debconfrc", home));
+/// `getpwuid($>)[7]` — home directory of the effective uid, from
+/// /etc/passwd (last colon-separated field of the matching line).
+fn euid_home() -> String {
+    let euid = rustix::process::geteuid().as_raw();
+    if let Ok(data) = std::fs::read("/etc/passwd") {
+        for line in String::from_utf8_lossy(&data).lines() {
+            let f: Vec<&str> = line.split(':').collect();
+            if f.len() >= 7 && f[2].parse::<u32>().ok() == Some(euid) {
+                return f[5].to_string();
+            }
+        }
     }
-    files
+    String::new()
+}
+
+/// `@config_files` — a package global initialized once at BEGIN time.
+/// NOTE: perl's `for my $file (@config_files)` aliases each element,
+/// so `load` permanently rewrites scanned entries with the DPKG_ROOT
+/// prefix; a later load then double-prefixes and finds nothing.
+fn config_files() -> &'static std::sync::Mutex<Vec<String>> {
+    static FILES: std::sync::OnceLock<std::sync::Mutex<Vec<String>>> = std::sync::OnceLock::new();
+    FILES.get_or_init(|| {
+        let mut files = vec![
+            "/etc/debconf.conf".to_string(),
+            "/usr/share/debconf/debconf.conf".to_string(),
+        ];
+        if let Some(custom) = env_get("DEBCONF_SYSTEMRC") {
+            files.insert(0, custom);
+        } else {
+            files.insert(0, format!("{}/.debconfrc", euid_home()));
+        }
+        std::sync::Mutex::new(files)
+    })
 }
 
 /// `Debconf::Config->_hashify($text, $hash)` — parse "Key: value" lines,
@@ -428,16 +447,22 @@ pub fn load_config_file_defaults(
     let cf_path: &str = match cf {
         Some(c) => c,
         None => {
+            // `for my $file (@config_files)` aliases — the DPKG_ROOT
+            // prefix is written back into the global list for every
+            // entry scanned (up to and including the match).
             let mut found: Option<String> = None;
-            for f in config_files() {
-                let p = if env_get("DPKG_ROOT").is_some() {
-                    format!("{}{}", env_get("DPKG_ROOT").unwrap(), f)
-                } else {
-                    f.clone()
-                };
-                if std::path::Path::new(&p).exists() || std::path::Path::new(&p).is_symlink() {
-                    found = Some(p);
-                    break;
+            let mut last_errno: Option<i32> = None;
+            {
+                let mut files = config_files().lock().unwrap();
+                for f in files.iter_mut() {
+                    if env_get("DPKG_ROOT").is_some() {
+                        *f = format!("{}{}", env_get("DPKG_ROOT").unwrap(), f);
+                    }
+                    if std::path::Path::new(f.as_str()).exists() {
+                        found = Some(f.clone());
+                        break;
+                    }
+                    last_errno = Some(2); // ENOENT from the failed -e
                 }
             }
             match found {
@@ -446,10 +471,12 @@ pub fn load_config_file_defaults(
                     &cf_owned
                 }
                 None => {
+                    // die "No config file found" — $! is ENOENT from
+                    // the last failed stat, so perl exits 2.
                     eprintln!(
-                        "No config file found at /usr/share/perl5/Debconf/Config.pm line 106.\n"
+                        "No config file found at /usr/share/perl5/Debconf/Config.pm line 87."
                     );
-                    std::process::exit(255);
+                    std::process::exit(last_errno.unwrap_or(2));
                 }
             }
         }
@@ -458,12 +485,10 @@ pub fn load_config_file_defaults(
     let data = match std::fs::read(cf_path) {
         Ok(d) => d,
         Err(e) => {
-            eprintln!(
-                "{}: {} at /usr/share/perl5/Debconf/Config.pm line 109.\n",
-                cf_path,
-                errno_str(&e)
-            );
-            std::process::exit(255);
+            // die "$cf: $!\n" — trailing newline suppresses the
+            // location suffix; exit status is $! (the errno).
+            eprintln!("{}: {}", cf_path, errno_str(&e));
+            std::process::exit(e.raw_os_error().unwrap_or(1));
         }
     };
 
