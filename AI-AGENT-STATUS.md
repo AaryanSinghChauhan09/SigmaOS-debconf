@@ -8,11 +8,11 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-debconf
 - **Description:** debconf protocol: frontend/backend wire protocol, selections store, question database
-- **Implementation:** Rust crate — 29 source file(s), ~15768 LOC
+- **Implementation:** Rust crate — 30 source file(s), ~15791 LOC
 - **Language:** rust · **Maturity:** Implemented
-- **Tests:** `tests/` present · **CI workflows:** 1
-- **Last commit:** Port dpkg-preconfigure and dpkg-reconfigure onto the debconf stack (2026-12-09)
-- **Working tree:** 1 uncommitted change(s)
+- **Tests:** `tests/` present · **CI workflows:** 2
+- **Last commit:** chore: add standard SigmaOS files to SigmaOS-debconf (2026-12-11)
+- **Working tree:** clean
 
 ## Connection status
 
