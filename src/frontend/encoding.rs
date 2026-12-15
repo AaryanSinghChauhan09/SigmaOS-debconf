@@ -173,15 +173,11 @@ fn is_cj(u: u32) -> bool {
         }
         return true;
     }
-    if (0x31a0..=0x31bf).contains(&u)
+    (0x31a0..=0x31bf).contains(&u)
         || (0x31f0..=0x31ff).contains(&u)
         || (0x3400..=0x9fff).contains(&u)
         || (0xf900..=0xfaff).contains(&u)
         || (0x20000..=0x2ffff).contains(&u)
-    {
-        return true;
-    }
-    false
 }
 
 fn extract(s: &[u8]) -> (Ch, usize) {
