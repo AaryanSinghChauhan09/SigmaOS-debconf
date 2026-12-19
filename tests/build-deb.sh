@@ -34,6 +34,8 @@ for b in sigmaos-debconf-communicate sigmaos-debconf-get-selections \
 done
 [ -f "$WORK/root/usr/share/doc/sigmaos-debconf/copyright" ] \
     || { echo "FAIL: copyright missing" >&2; exit 1; }
+[ -f "$WORK/root/usr/share/doc/sigmaos-debconf/changelog.Debian.gz" ] \
+    || { echo "FAIL: changelog.Debian.gz missing" >&2; exit 1; }
 
 # No upstream archive names may leak into the payload.
 if [ -e "$WORK/root/usr/bin/debconf-show" ] || [ -e "$WORK/root/usr/bin/dpkg-preconfigure" ]; then

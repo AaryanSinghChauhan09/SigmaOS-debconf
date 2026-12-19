@@ -56,6 +56,14 @@ for b in $BINS; do
 done
 install -m 644 debian/copyright "${STAGE}/usr/share/doc/sigmaos-debconf/copyright"
 
+# changelog.Debian.gz — Debian policy changelog for the overlay package.
+{
+    printf '%s (%s) trixie-sigmaos; urgency=medium\n\n' "sigmaos-debconf" "$DEB_VERSION"
+    printf '  * Initial SigmaOS overlay packaging.\n\n'
+    printf ' -- SigmaOS Contributors <sigmaos@users.noreply.github.com>  %s\n' \
+        "$(date -u '+%a, %d %b %Y %H:%M:%S %z')"
+} | gzip -n > "${STAGE}/usr/share/doc/sigmaos-debconf/changelog.Debian.gz"
+
 cat > "${STAGE}/DEBIAN/control" <<CONTROL
 Package: sigmaos-debconf
 Version: ${DEB_VERSION}
