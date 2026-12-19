@@ -1,6 +1,6 @@
 ---
 name: sigmaos-debconf-maintenance
-description: Maintain SigmaOS-debconf (system): debconf protocol: frontend/backend wire protocol, selections store, question database
+description: "Maintain SigmaOS-debconf (system): debconf protocol: frontend/backend wire protocol, selections store, question database"
 ---
 
 # SigmaOS-debconf Maintenance & Parity Skill
