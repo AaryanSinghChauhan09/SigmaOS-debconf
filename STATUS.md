@@ -62,3 +62,16 @@ Architectural and reliability patterns inspired by mature open-source components
 1. Implement WAL-backed ACID transactions, vectorized query execution, and bounded buffer pools (SQLite/DuckDB pattern).
 2. Add deterministic crash-recovery, lock-contention, and SQL/query fuzzing tests.
 3. Expose clean Arrow/JSON streaming connectors for SigmaOS BI and analytics siblings.
+
+## Debian-Edition Readiness
+
+SigmaOS ships two base tracks (Arch pacman / Debian trixie apt). Debian-track obligations for this component:
+
+- [ ] `.deb` packaging: lintian-clean build (component `build-deb.sh` or the
+      `SigmaOS-pkgs-deb` `trixie-sigmaos` overlay) with a
+      `dpkg-parsechangelog`-valid `debian/changelog`.
+- [ ] Debian-track semantics: match the reference tool's Debian behavior
+      (config paths, exit codes, systemd units). If consumed by the live
+      image, add it via `iso/debian-live` package lists or `includes.chroot`
+      and verify through the `debian-installer-e2e` / `debian-live-build`
+      gates rather than the Arch ISO path.
