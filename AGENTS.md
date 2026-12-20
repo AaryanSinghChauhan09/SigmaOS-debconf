@@ -1,4 +1,4 @@
-# AGENTS — SigmaOS component
+# AGENTS.md — SigmaOS-debconf
 Automated agents must: maintain `#![forbid(unsafe_code)]`; keep code/docs
 SigmaOS-native; run `cargo test`, `cargo clippy -- -D warnings`, `cargo fmt`
 before committing; keep COMPONENT.toml/README/tools-sigmaos.sh current.
