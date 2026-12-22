@@ -20,7 +20,7 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 - **Unpushed commits:** 0
 - **Registry:** declared in COMPONENTS.toml
 - **Interconnect:** `tools-sigmaos.sh` present
-- **Provides:** sigmaos-debconf-communicate, debconf, debconf-get-selections, debconf-set-selections, debconf-copydb, debconf-show, debconf-escape, debconf-apt-progress, dpkg-preconfigure, dpkg-reconfigure
+- **Provides:** `sigmaos-debconf-communicate`, `debconf`, `debconf-get-selections`, `debconf-set-selections`, `debconf-copydb`, `debconf-show`, `debconf-escape`, `debconf-apt-progress`, `dpkg-preconfigure`, `dpkg-reconfigure`
 - **Depends on:** —
 
 ## What's next
