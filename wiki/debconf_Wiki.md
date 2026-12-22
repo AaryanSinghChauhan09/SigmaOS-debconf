@@ -6,7 +6,7 @@ debconf protocol: frontend/backend wire protocol, selections store, question dat
 
 SigmaOS-debconf is a SigmaOS component. **Language:** rust · **Tier:** 3 · **Stability:** beta
 
-**Provides:** `sigmaos-debconf-communicate` `debconf` `debconf-get-selections` `debconf-set-selections` `debconf-copydb` `debconf-show` `debconf-escape` `debconf-apt-progress` `dpkg-preconfigure` `dpkg-reconfigure`
+**Provides:** `sigmaos-debconf-communicate`, `debconf`, `debconf-get-selections`, `debconf-set-selections`, `debconf-copydb`, `debconf-show`, `debconf-escape`, `debconf-apt-progress`, `dpkg-preconfigure`, `dpkg-reconfigure`
 
 **Depends on:** (none)
 
