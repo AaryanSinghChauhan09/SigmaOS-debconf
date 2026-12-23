@@ -4,6 +4,7 @@ tier = 3
 stability = "beta"
 language = "rust"
 description = "debconf protocol: frontend/backend wire protocol, selections store, question database"
+license = "GPL-3.0-or-later"
 upstream = []
 
 [contract]
