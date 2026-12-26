@@ -2,7 +2,7 @@
 
 - **Description:** debconf protocol: frontend/backend wire protocol, selections store, question database
 - **Language:** rust · **Maturity:** Implemented
-- **Implementation:** Rust crate — 30 source file(s), ~15820 non-empty LOC
+- **Implementation:** Rust crate — 29 source file(s), ~15764 non-empty LOC
 - **Tests:** `tests/` present · ships a `.deb` via `scripts/build-deb.sh`
 - **Provides:** `sigmaos-debconf-communicate`, `debconf`, `debconf-get-selections`, `debconf-set-selections`, `debconf-copydb`, `debconf-show`, `debconf-escape`, `debconf-apt-progress`, `dpkg-preconfigure`, `dpkg-reconfigure`
 
