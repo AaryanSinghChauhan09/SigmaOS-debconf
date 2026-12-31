@@ -80,7 +80,7 @@ Architecture: ${ARCH}
 Maintainer: SigmaOS Contributors <sigmaos@users.noreply.github.com>
 Section: utils
 Priority: optional
-Depends: libc6
+Depends: libc6, apt-utils
 Description: SigmaOS debconf-compatible configuration protocol suite
  sigmaos-debconf provides the SigmaOS implementation of the debconf
  frontend/backend protocol, selections store, and question database
