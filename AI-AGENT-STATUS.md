@@ -8,10 +8,10 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-debconf
 - **Description:** debconf protocol: frontend/backend wire protocol, selections store, question database
-- **Implementation:** Rust — 39 source file(s), ~17137 LOC + 3 shell script(s), ~225 LOC
+- **Implementation:** Rust — 38 source file(s), ~17080 LOC + 3 shell script(s), ~267 LOC
 - **Language:** rust · **Maturity:** Implemented
 - **Tests:** `tests/` present · **CI workflows:** 2
-- **Last commit:** chore(cargo): add repository URL to package metadata (2026-12-23)
+- **Last commit:** docs(wiki): add _Sidebar.md navigation generated from wiki pages (2027-01-01)
 - **Working tree:** clean
 
 ## Connection status
