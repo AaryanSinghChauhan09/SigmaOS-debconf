@@ -2,6 +2,7 @@
 
 - [Home](Home.md)
 - [debconf_Wiki](debconf_Wiki.md) — SigmaOS-debconf Component Wiki
+- [Development-Plan](Development-Plan.md) — SigmaOS-debconf — Development Plan
 - [Regression-matrix](Regression-matrix.md) — SigmaOS-SigmaOS-debconf — Regression Matrix
 - [SIGMAOS-DEBCONF_Wiki](SIGMAOS-DEBCONF_Wiki.md) — SigmaOS-SigmaOS-debconf Component Wiki
 
